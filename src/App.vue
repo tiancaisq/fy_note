@@ -396,9 +396,6 @@ function handleSelectBookmarkSearchResult(item: BookmarkSearchResultItem) {
   searchQuery.value = '';
 }
 
-// Header reference for focusing search
-const headerRef = ref<InstanceType<typeof Header> | null>(null);
-
 // Folder edit / new modal state
 const editingFolder = ref<Folder | null>(null);
 const isShortcutsModalOpen = ref(false);
@@ -467,116 +464,8 @@ function exportAllNotesBackup() {
   showToast('全量笔记与书签备份文件已导出');
 }
 
-// Global Keyboard Shortcuts Handler
+// Escape key closes open application modals
 function handleGlobalKeyDown(e: KeyboardEvent) {
-  const isMod = e.metaKey || e.ctrlKey;
-  const targetTag = (e.target as HTMLElement)?.tagName?.toLowerCase();
-  const isTyping = targetTag === 'input' || targetTag === 'textarea' || (e.target as HTMLElement)?.isContentEditable;
-
-  // 1. Ctrl/Cmd + N: Create New Note
-  if (isMod && e.key.toLowerCase() === 'n' && !e.shiftKey && !e.altKey) {
-    e.preventDefault();
-    createNewNote();
-    return;
-  }
-
-  // 1.1 Ctrl/Cmd + M: Create New Mindmap
-  if (isMod && e.key.toLowerCase() === 'm' && !e.shiftKey && !e.altKey) {
-    e.preventDefault();
-    createNewMindMap();
-    return;
-  }
-
-  // 1.2 Ctrl/Cmd + D: Create New Drawio Diagram
-  if (isMod && e.key.toLowerCase() === 'd' && !e.shiftKey && !e.altKey) {
-    e.preventDefault();
-    createNewDrawioDiagram();
-    return;
-  }
-
-  // 2. Ctrl/Cmd + F: Open & Focus Global Search
-  if (isMod && e.key.toLowerCase() === 'f') {
-    // When editing note in an active tab, do not intercept Ctrl+F so in-editor search functions properly
-    if (activeTabNote.value) {
-      return;
-    }
-    e.preventDefault();
-    headerRef.value?.focusSearch();
-    return;
-  }
-
-  // 3. "/" Quick Search shortcut when not typing
-  if (e.key === '/' && !isTyping && !isMod) {
-    e.preventDefault();
-    headerRef.value?.focusSearch();
-    return;
-  }
-
-  // 4. Ctrl/Cmd + Shift + N: New Folder
-  if (isMod && e.shiftKey && e.key.toLowerCase() === 'n') {
-    e.preventDefault();
-    handleOpenNewFolder();
-    return;
-  }
-
-  // 5. Ctrl/Cmd + Shift + I: Import Notes
-  if (isMod && e.shiftKey && e.key.toLowerCase() === 'i') {
-    e.preventDefault();
-    isImportModalOpen.value = true;
-    return;
-  }
-
-  // 6. Ctrl/Cmd + Shift + E: Export Backup
-  if (isMod && e.shiftKey && e.key.toLowerCase() === 'e') {
-    e.preventDefault();
-    exportAllNotesBackup();
-    return;
-  }
-
-  // 6.5 Ctrl/Cmd + \: Toggle Left Navigation Sidebar
-  if (isMod && e.key === '\\') {
-    e.preventDefault();
-    toggleSidebar();
-    return;
-  }
-
-  // 7. Ctrl/Cmd + / or "?" : Open Shortcuts Guide
-  if ((isMod && e.key === '/') || (e.key === '?' && !isTyping)) {
-    e.preventDefault();
-    isShortcutsModalOpen.value = !isShortcutsModalOpen.value;
-    return;
-  }
-
-  // 8. Alt + 1-4: Switch views
-  if (e.altKey && !isMod && !e.shiftKey) {
-    if (e.key === '1') {
-      e.preventDefault();
-      selectView('folder');
-      return;
-    }
-    if (e.key === '2') {
-      e.preventDefault();
-      selectView('starred');
-      return;
-    }
-    if (e.key === '3') {
-      e.preventDefault();
-      selectView('trash');
-      return;
-    }
-    if (e.key === '4') {
-      e.preventDefault();
-      selectView('timeline');
-      return;
-    }
-    if (e.key === '5') {
-      e.preventDefault();
-      selectView('bookmarks');
-      return;
-    }
-  }
-
-  // 9. Escape: Close modals
   if (e.key === 'Escape') {
     if (isShortcutsModalOpen.value) {
       isShortcutsModalOpen.value = false;
@@ -603,9 +492,8 @@ onUnmounted(() => {
 
 <template>
   <div id="fengye-notes-app" class="h-screen w-screen flex flex-col bg-white overflow-hidden text-slate-800 font-sans antialiased">
-    <!-- Top Header (Global Search with grouped priority results & shortcut indicator) -->
+    <!-- Top Header (Global Search with grouped priority results) -->
     <Header
-      ref="headerRef"
       v-model:searchQuery="searchQuery"
       :notes-count="displayedNotes.length"
       :bookmarks-count="bookmarksCount"

@@ -117,12 +117,6 @@ export const INITIAL_NOTES: Note[] = [
    - 支持 SVG、PNG、PDF 与 .drawio 格式无损导入与导出。
    - 支持多套专业预设模板（微服务、数据库设计、时序图、网络拓扑等）。
 
-## ⌨️ 快捷键支持
-- \`⌘N\` / \`Ctrl+N\`：新建 Markdown 笔记
-- \`⌘M\` / \`Ctrl+M\`：新建思维导图
-- \`⌘D\` / \`Ctrl+D\`：新建 Draw.io 图表
-- \`⌘F\` / \`Ctrl+F\`：全局搜索定位
-
 祝您创作愉快！`,
     folderId: 'folder-daily-notes',
     createdAt: '2025-01-18 08:30',

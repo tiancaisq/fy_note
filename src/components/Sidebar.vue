@@ -383,10 +383,6 @@ function handleRootDrop(e: DragEvent) {
     }
   }
 }
-const isMac = computed(() => {
-  return typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-});
-
 function handleWindowClick(e: MouseEvent) {
   if (newDropdownContainerRef.value && !newDropdownContainerRef.value.contains(e.target as Node)) {
     isNewDropdownOpen.value = false;
@@ -436,7 +432,7 @@ onUnmounted(() => {
               id="btn-create-note-main"
               @click="isNewDropdownOpen = !isNewDropdownOpen"
               class="flex-1 h-9 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-sm flex items-center justify-between px-3 transition-colors cursor-pointer group"
-              :title="'点击选择新建笔记或思维导图 (' + (isMac ? '⌘N' : 'Ctrl+N') + ')'"
+              title="点击选择新建笔记、思维导图或 Draw.io 图表"
             >
               <div class="flex items-center gap-1.5 mx-auto">
                 <Plus class="w-4 h-4 stroke-[2.5]" />
@@ -466,7 +462,6 @@ onUnmounted(() => {
               <div class="flex-1 truncate">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-gray-800 group-hover:text-orange-600">新建笔记</span>
-                  <kbd class="text-[10px] font-mono text-gray-400 group-hover:text-orange-500">{{ isMac ? '⌘N' : 'Ctrl+N' }}</kbd>
                 </div>
                 <p class="text-[11px] text-gray-400 line-clamp-1">Markdown 富文本与代码笔记</p>
               </div>
@@ -483,7 +478,6 @@ onUnmounted(() => {
               <div class="flex-1 truncate">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-gray-800 group-hover:text-emerald-600">新建思维导图</span>
-                  <kbd class="text-[10px] font-mono text-gray-400 group-hover:text-emerald-500">{{ isMac ? '⌘M' : 'Ctrl+M' }}</kbd>
                 </div>
                 <p class="text-[11px] text-gray-400 line-clamp-1">结构化发散、组织架构与鱼骨图</p>
               </div>
@@ -500,7 +494,6 @@ onUnmounted(() => {
               <div class="flex-1 truncate">
                 <div class="flex items-center justify-between">
                   <span class="font-bold text-gray-800 group-hover:text-amber-700">新建 Draw.io 图表</span>
-                  <kbd class="text-[10px] font-mono text-gray-400 group-hover:text-amber-600">{{ isMac ? '⌘D' : 'Ctrl+D' }}</kbd>
                 </div>
                 <p class="text-[11px] text-gray-400 line-clamp-1">流程图、架构图、ER图、网络拓扑与UML</p>
               </div>
@@ -856,7 +849,7 @@ onUnmounted(() => {
       id="btn-sidebar-edge-toggle"
       type="button"
       @click="emit('toggleSidebar')"
-      :title="(collapsed ? '展开左侧导航栏' : '收起左侧导航栏') + ' (' + (isMac ? '⌘\\' : 'Ctrl+\\') + ')'"
+      :title="collapsed ? '展开左侧导航栏' : '收起左侧导航栏'"
       :aria-label="collapsed ? '展开左侧导航栏' : '收起左侧导航栏'"
       :class="[
         'absolute top-1/2 -translate-y-1/2 z-30 flex items-center justify-center bg-white border border-gray-200/90 text-gray-400 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50/90 shadow-sm hover:shadow transition-all duration-200 cursor-pointer group',

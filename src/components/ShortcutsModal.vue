@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { X, Command, Keyboard } from 'lucide-vue-next';
+import { X, Keyboard } from 'lucide-vue-next';
 
 const emit = defineEmits<{
   (e: 'close'): void;
@@ -11,24 +11,34 @@ const isMac = computed(() => {
 });
 
 const modKey = computed(() => (isMac.value ? '⌘' : 'Ctrl'));
-const altKey = computed(() => (isMac.value ? '⌥' : 'Alt'));
 const shiftKey = computed(() => (isMac.value ? '⇧' : 'Shift'));
 
 const shortcutGroups = computed(() => [
   {
-    title: '全局快捷键',
+    title: 'Markdown 编辑器快捷键',
     shortcuts: [
-      { keys: [modKey.value, 'N'], desc: '新建 Markdown 笔记' },
-      { keys: [modKey.value, 'M'], desc: '新建思维导图' },
-      { keys: [modKey.value, 'D'], desc: '新建 Draw.io 图表' },
-      { keys: [modKey.value, 'F'], desc: '聚焦并打开全局搜索' },
-      { keys: ['/'], desc: '快速搜索 (未在输入框时)' },
-      { keys: [modKey.value, shiftKey.value, 'N'], desc: '新建文件夹' },
-      { keys: [modKey.value, shiftKey.value, 'I'], desc: '打开导入弹窗' },
-      { keys: [modKey.value, shiftKey.value, 'E'], desc: '导出全量备份' },
-      { keys: [modKey.value, '\\'], desc: '展开 / 收起左侧导航栏' },
-      { keys: [modKey.value, '/'], desc: '查看快捷键帮助' },
-      { keys: ['Esc'], desc: '关闭弹窗 / 搜索下拉' },
+      { keys: [modKey.value, 'B'], desc: '粗体文本 (**text**)' },
+      { keys: [modKey.value, 'I'], desc: '斜体文本 (*text*)' },
+      { keys: [modKey.value, 'K'], desc: '插入超链接' },
+      { keys: [modKey.value, shiftKey.value, 'C'], desc: '插入代码块' },
+      { keys: [modKey.value, 'F'], desc: '页内查找与替换' },
+      { keys: [modKey.value, 'P'], desc: '切换分屏 / 预览模式' },
+      { keys: ['Esc'], desc: '退出全屏编辑' },
+    ],
+  },
+  {
+    title: '思维导图快捷键 (脑图模式)',
+    shortcuts: [
+      { keys: ['Tab'], desc: '插入子主题节点' },
+      { keys: ['Enter'], desc: '插入同级同辈节点' },
+      { keys: ['Shift', 'Tab'], desc: '插入上级父主题节点' },
+      { keys: ['F2', '或双击'], desc: '编辑节点文本' },
+      { keys: ['Delete', '退格'], desc: '删除选中节点' },
+      { keys: [modKey.value, 'Z'], desc: '撤销上一步操作' },
+      { keys: [modKey.value, 'Y'], desc: '重做下一步操作' },
+      { keys: [modKey.value, 'K'], desc: '新增/管理双向链接' },
+      { keys: [modKey.value, 'F'], desc: '搜索导图节点' },
+      { keys: ['Space', '+拖拽'], desc: '平移移动画布' },
     ],
   },
   {
@@ -41,40 +51,6 @@ const shortcutGroups = computed(() => [
       { keys: ['Delete'], desc: '删除选中图形/连接线' },
       { keys: ['双击形状'], desc: '编辑节点文本' },
       { keys: [modKey.value, 'E'], desc: '导出多种图表格式' },
-    ],
-  },
-  {
-    title: '思维导图快捷键 (脑图模式)',
-    shortcuts: [
-      { keys: ['Tab'], desc: '插入子主题节点' },
-      { keys: ['Enter'], desc: '插入同级同辈节点' },
-      { keys: ['Shift', 'Enter'], desc: '插入上级父主题节点' },
-      { keys: ['F2', '或双击'], desc: '编辑节点文本' },
-      { keys: ['Delete', '退格'], desc: '删除选中节点' },
-      { keys: [modKey.value, 'Z'], desc: '撤销上一步操作' },
-      { keys: [modKey.value, 'Y'], desc: '重做下一步操作' },
-      { keys: ['Space', '+拖拽'], desc: '平移移动画布' },
-    ],
-  },
-  {
-    title: 'Markdown 编辑器快捷键',
-    shortcuts: [
-      { keys: [modKey.value, 'B'], desc: '粗体文本 (**text**)' },
-      { keys: [modKey.value, 'I'], desc: '斜体文本 (*text*)' },
-      { keys: [modKey.value, 'K'], desc: '插入超链接' },
-      { keys: [modKey.value, shiftKey.value, 'C'], desc: '插入代码块' },
-      { keys: [modKey.value, 'P'], desc: '切换分屏 / 预览模式' },
-      { keys: ['Esc'], desc: '退出全屏编辑' },
-    ],
-  },
-  {
-    title: '列表与视图导航',
-    shortcuts: [
-      { keys: [altKey.value, '1'], desc: '切换到「我的笔记」' },
-      { keys: [altKey.value, '2'], desc: '切换到「我的标星」' },
-      { keys: [altKey.value, '3'], desc: '切换到「我的回收站」' },
-      { keys: [altKey.value, '4'], desc: '切换到「文件时间线」' },
-      { keys: [altKey.value, '5'], desc: '切换到「网站书签」' },
     ],
   },
 ]);
@@ -108,8 +84,8 @@ function handleBackdropClick(e: MouseEvent) {
             <Keyboard class="w-4 h-4" />
           </div>
           <div>
-            <h3 class="text-sm font-bold text-gray-900">键盘快捷键指南</h3>
-            <p class="text-[11px] text-gray-400">使用快捷键以更高效率管理和编写笔记</p>
+            <h3 class="text-sm font-bold text-gray-900">笔记编辑器快捷键指南</h3>
+            <p class="text-[11px] text-gray-400">以下快捷键仅在对应笔记编辑组件内生效</p>
           </div>
         </div>
         <button

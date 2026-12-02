@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted } from 'vue';
+import { ref, onMounted, onUnmounted } from 'vue';
 import {
   Search,
   User,
@@ -48,10 +48,6 @@ const emit = defineEmits<{
   (e: 'openShortcuts'): void;
   (e: 'openCloudSync'): void;
 }>();
-
-const isMac = computed(() => {
-  return typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/.test(navigator.platform);
-});
 
 const isUserMenuOpen = ref(false);
 const isSearchDropdownOpen = ref(false);
@@ -160,13 +156,12 @@ function highlightMatch(text: string, query: string): string {
           @input="handleSearchInput"
           @focus="handleSearchFocus"
           placeholder="全局搜索笔记、书签标题、网址或标签..."
-          class="w-full h-8.5 pl-9 pr-16 bg-[#f5f6f8] text-sm text-gray-800 placeholder-gray-400 rounded-lg border border-transparent focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all outline-none"
+          class="w-full h-8.5 pl-9 pr-8 bg-[#f5f6f8] text-sm text-gray-800 placeholder-gray-400 rounded-lg border border-transparent focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all outline-none"
         />
 
-        <!-- Right Shortcut badge or Clear button -->
-        <div class="absolute right-2.5 flex items-center gap-1.5">
+        <!-- Right Clear button -->
+        <div v-if="searchQuery" class="absolute right-2.5 flex items-center gap-1.5">
           <button
-            v-if="searchQuery"
             @click="clearSearch"
             id="clear-search-btn"
             class="text-xs text-gray-400 hover:text-gray-600 bg-gray-200 hover:bg-gray-300 rounded-full w-4 h-4 flex items-center justify-center cursor-pointer"
@@ -174,14 +169,6 @@ function highlightMatch(text: string, query: string): string {
           >
             <X class="w-3 h-3" />
           </button>
-          <kbd
-            v-else
-            @click="focusSearch"
-            class="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono text-gray-400 bg-white border border-gray-200 rounded shadow-2xs cursor-pointer hover:border-gray-300"
-            title="按下 Ctrl/Cmd + F 快速搜索"
-          >
-            {{ isMac ? '⌘F' : 'Ctrl+F' }}
-          </kbd>
         </div>
       </div>
 
@@ -368,7 +355,7 @@ function highlightMatch(text: string, query: string): string {
         id="btn-shortcuts-guide"
         @click="emit('openShortcuts')"
         class="flex items-center gap-1 text-xs text-gray-500 hover:text-blue-600 hover:bg-blue-50 px-2 py-1 rounded-md transition-colors cursor-pointer"
-        title="键盘快捷键 (按 ? 查看)"
+        title="编辑器快捷键指南"
       >
         <Keyboard class="w-3.5 h-3.5" />
         <span class="hidden md:inline">快捷键</span>
@@ -483,9 +470,8 @@ function highlightMatch(text: string, query: string): string {
             >
               <div class="flex items-center gap-2.5">
                 <Keyboard class="w-4 h-4 text-gray-400" />
-                <span>键盘快捷键</span>
+                <span>编辑器快捷键</span>
               </div>
-              <kbd class="text-[10px] font-mono text-gray-400">{{ isMac ? '⌘/' : 'Ctrl+/' }}</kbd>
             </button>
             <button
               @click="emit('openImport'); isUserMenuOpen = false;"
@@ -496,7 +482,6 @@ function highlightMatch(text: string, query: string): string {
                 <Upload class="w-4 h-4 text-gray-400" />
                 <span>导入 Markdown 文件</span>
               </div>
-              <kbd class="text-[10px] font-mono text-gray-400">{{ isMac ? '⌘⇧I' : 'Ctrl+⇧+I' }}</kbd>
             </button>
             <button
               @click="emit('exportAll'); isUserMenuOpen = false;"
@@ -507,7 +492,6 @@ function highlightMatch(text: string, query: string): string {
                 <Download class="w-4 h-4 text-gray-400" />
                 <span>导出全量笔记备份</span>
               </div>
-              <kbd class="text-[10px] font-mono text-gray-400">{{ isMac ? '⌘⇧E' : 'Ctrl+⇧+E' }}</kbd>
             </button>
           </div>
 
