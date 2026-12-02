@@ -416,14 +416,14 @@ onUnmounted(() => {
       id="app-sidebar"
       :class="[
         'bg-white flex flex-col justify-between h-full select-none shrink-0 transition-[width,opacity] duration-200 ease-out overflow-hidden',
-        collapsed ? 'w-0 opacity-0 border-r-0 pointer-events-none' : 'w-64 opacity-100 border-r border-gray-100'
+        collapsed ? 'w-0 opacity-0 border-r-0 pointer-events-none' : 'w-[232px] opacity-100 border-r border-gray-100'
       ]"
       :aria-hidden="Boolean(collapsed)"
     >
-      <div class="w-64 h-full flex flex-col justify-between shrink-0">
-        <div class="p-3.5 space-y-4 overflow-y-auto flex-1">
+      <div class="w-[232px] h-full flex flex-col shrink-0">
+        <div class="flex-1 min-h-0 flex flex-col px-3 pt-3 pb-2 space-y-3">
       <!-- Top Action Buttons (Matches screenshot with split/dropdown selection) -->
-      <div id="sidebar-top-actions" class="space-y-2">
+      <div id="sidebar-top-actions" class="space-y-2 shrink-0">
         <!-- "+ 新建" Button with Dropdown selection for Note vs Mindmap -->
         <div ref="newDropdownContainerRef" class="relative">
           <div class="flex items-stretch w-full rounded-md shadow-sm overflow-hidden">
@@ -431,15 +431,15 @@ onUnmounted(() => {
             <button
               id="btn-create-note-main"
               @click="isNewDropdownOpen = !isNewDropdownOpen"
-              class="flex-1 h-9 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-sm flex items-center justify-between px-3 transition-colors cursor-pointer group"
+              class="flex-1 h-9 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-xs flex items-center justify-between px-2.5 transition-colors cursor-pointer group"
               title="点击选择新建笔记、思维导图或 Draw.io 图表"
             >
-              <div class="flex items-center gap-1.5 mx-auto">
-                <Plus class="w-4 h-4 stroke-[2.5]" />
+              <div class="flex items-center gap-1 mx-auto">
+                <Plus class="w-3.5 h-3.5 stroke-[2.5]" />
                 <span>新建</span>
               </div>
               <ChevronDown
-                class="w-3.5 h-3.5 text-blue-200 transition-transform"
+                class="w-3 h-3 text-blue-200 transition-transform"
                 :class="isNewDropdownOpen ? 'rotate-180' : ''"
               />
             </button>
@@ -449,7 +449,7 @@ onUnmounted(() => {
           <div
             v-if="isNewDropdownOpen"
             id="sidebar-new-dropdown-menu"
-            class="absolute left-0 right-0 top-10 bg-white rounded-xl shadow-2xl border border-gray-100 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 space-y-1"
+            class="absolute left-0 top-10 w-full bg-white rounded-xl shadow-2xl border border-gray-100 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 space-y-0.5"
           >
             <!-- Option 1: 新建 Markdown 笔记 -->
             <button
@@ -504,9 +504,9 @@ onUnmounted(() => {
         <button
           id="btn-import-file"
           @click="emit('openImport')"
-          class="w-full h-9 bg-blue-50 hover:bg-blue-100/80 active:bg-blue-100 text-blue-600 rounded-md font-medium text-sm flex items-center justify-center gap-2 border border-blue-100/60 transition-colors cursor-pointer"
+          class="w-full h-9 bg-blue-50 hover:bg-blue-100/80 active:bg-blue-100 text-blue-600 rounded-md font-medium text-xs flex items-center justify-center gap-1.5 border border-blue-100/60 transition-colors cursor-pointer"
         >
-          <FileDown class="w-4 h-4 text-blue-600" />
+          <FileDown class="w-3.5 h-3.5 text-blue-600" />
           <span>导入</span>
         </button>
       </div>
@@ -514,7 +514,7 @@ onUnmounted(() => {
       <!-- 常用目录 (Frequent Folders Section) - Sits at the same level as 我的笔记 -->
       <div
         id="sidebar-frequent-folders-section"
-        class="pt-1"
+        class="pt-0.5 shrink-0"
         @dragover="handleFrequentDragOver"
         @dragleave="handleFrequentDragLeave"
         @drop="handleFrequentDrop"
@@ -522,19 +522,19 @@ onUnmounted(() => {
         <!-- 常用目录 Header -->
         <div
           :class="[
-            'group flex items-center justify-between text-xs font-semibold px-2 py-1.5 rounded-md cursor-pointer transition-all',
+            'group flex items-center justify-between text-xs font-semibold px-1.5 py-1.5 rounded-md cursor-pointer transition-all',
             isFrequentDropOver
               ? 'bg-amber-50 ring-2 ring-amber-400 text-amber-700'
               : 'text-gray-500 hover:text-gray-800 hover:bg-gray-50/80'
           ]"
         >
-          <div class="flex items-center gap-1.5 flex-1" @click="isFrequentFoldersExpanded = !isFrequentFoldersExpanded">
+          <div class="flex items-center gap-1 flex-1 min-w-0" @click="isFrequentFoldersExpanded = !isFrequentFoldersExpanded">
             <button class="text-gray-400 hover:text-gray-600 p-0.5 rounded cursor-pointer">
-              <ChevronDown v-if="isFrequentFoldersExpanded" class="w-3.5 h-3.5" />
-              <ChevronRight v-else class="w-3.5 h-3.5" />
+              <ChevronDown v-if="isFrequentFoldersExpanded" class="w-3 h-3" />
+              <ChevronRight v-else class="w-3 h-3" />
             </button>
-            <Pin class="w-4 h-4 text-amber-500 fill-amber-500/20 shrink-0" />
-            <span class="text-[13px] text-gray-800">常用目录</span>
+            <Pin class="w-3.5 h-3.5 text-amber-500 fill-amber-500/20 shrink-0" />
+            <span class="text-[12.5px] text-gray-800 truncate">常用目录</span>
             <span v-if="frequentFolders && frequentFolders.length > 0" class="text-[11px] text-gray-400 font-normal">({{ frequentFolders.length }})</span>
             <span v-if="isFrequentDropOver" class="text-[10px] text-amber-700 bg-amber-100 px-1 rounded">松开添加</span>
           </div>
@@ -553,7 +553,7 @@ onUnmounted(() => {
             <!-- Quick Add / Pin Folder Popover Menu -->
             <div
               v-if="isAddFrequentMenuOpen"
-              class="absolute right-0 top-6 w-56 bg-white rounded-lg shadow-xl border border-gray-100 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100"
+              class="absolute right-0 top-6 w-52 bg-white rounded-lg shadow-xl border border-gray-100 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100"
               @click.stop
             >
               <div class="px-2.5 py-1 text-[11px] font-semibold text-gray-400 border-b border-gray-50 flex items-center justify-between">
@@ -591,7 +591,7 @@ onUnmounted(() => {
         <!-- Frequent Folders List (Flattened as Level 1 Items with Drag & Drop Sorting) -->
         <div
           v-show="isFrequentFoldersExpanded"
-          class="mt-0.5 space-y-0.5"
+          class="mt-1 space-y-1 max-h-44 overflow-y-auto pr-0.5"
           @dragover="handleFrequentDragOver"
           @dragleave="handleFrequentDragLeave"
           @drop="handleFrequentDrop"
@@ -621,7 +621,7 @@ onUnmounted(() => {
               @click="emit('selectFolder', folder.id)"
               :title="getFolderFullPath ? getFolderFullPath(folder.id) : folder.name"
               :class="[
-                'group relative flex items-center justify-between pl-2 pr-2.5 py-1.5 rounded-md text-sm cursor-pointer transition-all duration-150',
+                'group relative flex items-center justify-between pl-1.5 pr-1.5 py-1.5 rounded-md text-xs cursor-pointer transition-all duration-150',
                 draggedFrequentFolderId === folder.id ? 'opacity-40 bg-amber-50/60 scale-[0.98]' : '',
                 currentView === 'folder' && activeFolderId === folder.id
                   ? 'bg-[#e8f1fd] text-blue-600 font-medium shadow-xs'
@@ -630,23 +630,23 @@ onUnmounted(() => {
               ]"
             >
               <!-- Left: Drag handle (visible on hover) + Folder Icon & Name -->
-              <div class="flex items-center gap-1.5 truncate flex-1 mr-1">
+              <div class="flex items-center gap-1 truncate flex-1 mr-1">
                 <GripVertical
-                  class="w-3.5 h-3.5 text-gray-300 group-hover:text-gray-500 shrink-0 cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 transition-opacity"
+                  class="w-3 h-3 text-gray-300 group-hover:text-gray-500 shrink-0 cursor-grab active:cursor-grabbing opacity-0 group-hover:opacity-100 transition-opacity"
                   title="拖拽调整排序"
                 />
 
                 <component
                   :is="currentView === 'folder' && activeFolderId === folder.id ? FolderOpen : FolderIcon"
                   :class="[
-                    'w-4 h-4 shrink-0 transition-colors',
+                    'w-3.5 h-3.5 shrink-0 transition-colors',
                     currentView === 'folder' && activeFolderId === folder.id
                       ? 'text-blue-600'
                       : 'text-amber-500 fill-amber-500/20'
                   ]"
                 />
 
-                <span class="truncate text-[13px] tracking-tight">{{ folder.name }}</span>
+                <span class="truncate text-[12.5px] tracking-tight">{{ folder.name }}</span>
               </div>
 
               <!-- Right: Note count & Quick Unpin -->
@@ -694,27 +694,27 @@ onUnmounted(() => {
       </div>
 
       <!-- Divider -->
-      <div class="h-px bg-gray-100 my-1"></div>
+      <div class="h-px bg-gray-100 shrink-0"></div>
 
-      <!-- Folder Navigation Section (Hierarchical & Draggable) -->
-      <div id="sidebar-folders-tree" class="pt-1">
+      <!-- Folder Navigation Section (Hierarchical & Draggable, bounded height with vertical scroll) -->
+      <div id="sidebar-folders-tree" class="flex-1 min-h-0 flex flex-col">
         <!-- Root Category: 我的笔记 (Supports dropping folders to move to root) -->
         <div
           @dragover="handleRootDragOver"
           @dragleave="handleRootDragLeave"
           @drop="handleRootDrop"
           :class="[
-            'group flex items-center justify-between text-xs font-semibold text-gray-500 hover:text-gray-800 px-2 py-1.5 rounded-md cursor-pointer transition-all',
+            'group shrink-0 flex items-center justify-between text-xs font-semibold text-gray-500 hover:text-gray-800 px-1.5 py-1.5 rounded-md cursor-pointer transition-all',
             isRootDropOver ? 'bg-blue-50 ring-2 ring-blue-400 text-blue-600' : ''
           ]"
         >
-          <div class="flex items-center gap-1.5 flex-1" @click="toggleMyNotes">
+          <div class="flex items-center gap-1 flex-1 min-w-0" @click="toggleMyNotes">
             <button class="text-gray-400 hover:text-gray-600 p-0.5 rounded">
-              <ChevronDown v-if="isMyNotesExpanded" class="w-3.5 h-3.5" />
-              <ChevronRight v-else class="w-3.5 h-3.5" />
+              <ChevronDown v-if="isMyNotesExpanded" class="w-3 h-3" />
+              <ChevronRight v-else class="w-3 h-3" />
             </button>
-            <FolderIcon class="w-4 h-4 text-gray-400" />
-            <span class="text-[13px] text-gray-800">我的笔记</span>
+            <FolderIcon class="w-3.5 h-3.5 text-gray-400 shrink-0" />
+            <span class="text-[12.5px] text-gray-800 truncate">我的笔记</span>
             <span v-if="isRootDropOver" class="text-[10px] text-blue-600 bg-blue-100 px-1 rounded">移至根目录</span>
           </div>
 
@@ -722,14 +722,14 @@ onUnmounted(() => {
           <button
             @click.stop="emit('openNewFolder')"
             title="新建根文件夹"
-            class="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-blue-600 p-1 hover:bg-gray-100 rounded transition-opacity"
+            class="opacity-0 group-hover:opacity-100 text-gray-400 hover:text-blue-600 p-0.5 hover:bg-gray-100 rounded transition-opacity"
           >
             <FolderPlus class="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <!-- Multi-Level Subfolders List -->
-        <div v-show="isMyNotesExpanded" class="mt-0.5 space-y-0.5">
+        <!-- Multi-Level Subfolders List (Scrollable) -->
+        <div v-show="isMyNotesExpanded" class="mt-1 space-y-1 flex-1 min-h-0 overflow-y-auto pr-0.5">
           <FolderTreeItem
             v-for="folder in rootFolders"
             :key="folder.id"
@@ -755,28 +755,26 @@ onUnmounted(() => {
           />
         </div>
       </div>
+        </div>
 
-      <!-- Divider -->
-      <div class="h-px bg-gray-100 my-2"></div>
-
-      <!-- Fixed Category Navigation -->
-      <div id="sidebar-categories" class="space-y-0.5">
-        <!-- 文件时间线 (新增) -->
+      <!-- Fixed Category Navigation (Pinned to Bottom) -->
+      <div id="sidebar-categories" class="shrink-0 border-t border-gray-100 bg-white px-3 py-2.5 space-y-1">
+        <!-- 文件时间线 -->
         <div
           id="nav-timeline"
           @click="emit('selectView', 'timeline')"
           :class="[
-            'flex items-center justify-between px-2.5 py-1.5 rounded-md text-sm cursor-pointer transition-colors',
+            'flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors',
             currentView === 'timeline'
               ? 'bg-[#e8f1fd] text-blue-600 font-medium'
               : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
           ]"
         >
-          <div class="flex items-center gap-2">
-            <Clock class="w-4 h-4 text-gray-400" :class="{ 'text-blue-600': currentView === 'timeline' }" />
-            <span class="text-[13px]">时间线</span>
+          <div class="flex items-center gap-1.5">
+            <Clock class="w-3.5 h-3.5 text-gray-400" :class="{ 'text-blue-600': currentView === 'timeline' }" />
+            <span class="text-[12.5px]">时间线</span>
           </div>
-          <span class="text-[10px] bg-blue-50 text-blue-600 px-1.5 py-0.2 rounded font-medium">动态</span>
+          <span class="text-[10px] bg-blue-50 text-blue-600 px-1 py-0.2 rounded font-medium">动态</span>
         </div>
 
         <!-- 网站书签 -->
@@ -784,22 +782,22 @@ onUnmounted(() => {
           id="nav-bookmarks"
           @click="emit('selectView', 'bookmarks')"
           :class="[
-            'flex items-center justify-between px-2.5 py-1.5 rounded-md text-sm cursor-pointer transition-colors',
+            'flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors',
             currentView === 'bookmarks'
               ? 'bg-[#e8f1fd] text-blue-600 font-medium'
               : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
           ]"
         >
-          <div class="flex items-center gap-2">
+          <div class="flex items-center gap-1.5">
             <Bookmark
-              class="w-4 h-4 text-gray-400"
+              class="w-3.5 h-3.5 text-gray-400"
               :class="{ 'text-blue-600 fill-blue-600/15': currentView === 'bookmarks' }"
             />
-            <span class="text-[13px]">网站书签</span>
+            <span class="text-[12.5px]">网站书签</span>
           </div>
           <span
             v-if="bookmarksCount && bookmarksCount > 0"
-            class="text-xs text-gray-400 tabular-nums"
+            class="text-[11px] text-gray-400 tabular-nums"
             :class="{ '!text-blue-600': currentView === 'bookmarks' }"
           >{{ bookmarksCount }}</span>
         </div>
@@ -809,17 +807,17 @@ onUnmounted(() => {
           id="nav-starred"
           @click="emit('selectView', 'starred')"
           :class="[
-            'flex items-center justify-between px-2.5 py-1.5 rounded-md text-sm cursor-pointer transition-colors',
+            'flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors',
             currentView === 'starred'
               ? 'bg-[#e8f1fd] text-blue-600 font-medium'
               : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
           ]"
         >
-          <div class="flex items-center gap-2">
-            <Star class="w-4 h-4 text-gray-400" :class="{ 'text-amber-500 fill-amber-500': currentView === 'starred' }" />
-            <span class="text-[13px]">我的标星</span>
+          <div class="flex items-center gap-1.5">
+            <Star class="w-3.5 h-3.5 text-gray-400" :class="{ 'text-amber-500 fill-amber-500': currentView === 'starred' }" />
+            <span class="text-[12.5px]">我的标星</span>
           </div>
-          <span v-if="starredCount > 0" class="text-xs text-gray-400">{{ starredCount }}</span>
+          <span v-if="starredCount > 0" class="text-[11px] text-gray-400">{{ starredCount }}</span>
         </div>
 
         <!-- 我的回收站 -->
@@ -827,19 +825,18 @@ onUnmounted(() => {
           id="nav-trash"
           @click="emit('selectView', 'trash')"
           :class="[
-            'flex items-center justify-between px-2.5 py-1.5 rounded-md text-sm cursor-pointer transition-colors',
+            'flex items-center justify-between px-2 py-1.5 rounded-md text-xs cursor-pointer transition-colors',
             currentView === 'trash'
               ? 'bg-[#e8f1fd] text-blue-600 font-medium'
               : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
           ]"
         >
-          <div class="flex items-center gap-2">
-            <Trash2 class="w-4 h-4 text-gray-400" :class="{ 'text-blue-600': currentView === 'trash' }" />
-            <span class="text-[13px]">我的回收站</span>
+          <div class="flex items-center gap-1.5">
+            <Trash2 class="w-3.5 h-3.5 text-gray-400" :class="{ 'text-blue-600': currentView === 'trash' }" />
+            <span class="text-[12.5px]">我的回收站</span>
           </div>
-          <span v-if="trashCount > 0" class="text-xs text-gray-400">{{ trashCount }}</span>
+          <span v-if="trashCount > 0" class="text-[11px] text-gray-400">{{ trashCount }}</span>
         </div>
-      </div>
       </div>
       </div>
     </aside>
@@ -854,8 +851,8 @@ onUnmounted(() => {
       :class="[
         'absolute top-1/2 -translate-y-1/2 z-30 flex items-center justify-center bg-white border border-gray-200/90 text-gray-400 hover:text-blue-600 hover:border-blue-300 hover:bg-blue-50/90 shadow-sm hover:shadow transition-all duration-200 cursor-pointer group',
         collapsed
-          ? 'left-0 w-5 h-12 rounded-r-lg border-l-0'
-          : '-right-3 w-6 h-11 rounded-full'
+          ? 'left-0 w-5 h-10 rounded-r-lg border-l-0'
+          : '-right-2.5 w-5 h-10 rounded-full'
       ]"
     >
       <ChevronRight

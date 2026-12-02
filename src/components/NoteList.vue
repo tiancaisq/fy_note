@@ -17,7 +17,6 @@ import {
   Check,
   Minus,
   ExternalLink,
-  AppWindow,
   X
 } from 'lucide-vue-next';
 import { Note, SortField, SortOrder, FilterOptions, ViewType, BreadcrumbItem } from '../types';
@@ -36,8 +35,6 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'openNote', note: Note): void;
-  (e: 'openNoteInCurrentWindow', note: Note): void;
-  (e: 'openNoteInNewTab', note: Note): void;
   (e: 'createNewNote'): void;
   (e: 'createNewMindMap'): void;
   (e: 'createNewDrawio'): void;
@@ -635,22 +632,13 @@ onUnmounted(() => {
             >
               <!-- If NOT in trash -->
               <template v-if="!note.isDeleted">
-                <!-- Open in Workspace Tab -->
+                <!-- Open in New Browser Tab -->
                 <button
-                  @click="emit('openNoteInCurrentWindow', note); activeDropdownNoteId = null;"
+                  @click="emit('openNote', note); activeDropdownNoteId = null;"
                   class="w-full px-3.5 py-1.5 text-left text-gray-800 hover:bg-blue-50 hover:text-blue-600 flex items-center gap-2 cursor-pointer font-medium"
                 >
-                  <AppWindow class="w-3.5 h-3.5 text-blue-600" />
-                  <span>在标签页中打开</span>
-                </button>
-
-                <!-- Open in New Tab (Requested by User) -->
-                <button
-                  @click="emit('openNoteInNewTab', note); activeDropdownNoteId = null;"
-                  class="w-full px-3.5 py-1.5 text-left text-gray-700 hover:bg-gray-50 flex items-center gap-2 cursor-pointer"
-                >
-                  <ExternalLink class="w-3.5 h-3.5 text-gray-400" />
-                  <span>新建网页打开</span>
+                  <ExternalLink class="w-3.5 h-3.5 text-blue-600" />
+                  <span>打开笔记</span>
                 </button>
 
                 <div class="h-px bg-gray-100 my-1"></div>
@@ -846,25 +834,13 @@ onUnmounted(() => {
 
       <!-- Normal State Menu Actions -->
       <div v-if="!contextMenu.note.isDeleted" class="py-1">
-        <!-- Open in Workspace Tab -->
+        <!-- Open in New Browser Tab -->
         <button
-          @click="emit('openNoteInCurrentWindow', contextMenu.note!); closeContextMenu();"
-          class="w-full px-3 py-1.5 text-left text-gray-800 hover:bg-blue-50 hover:text-blue-600 flex items-center justify-between gap-2 cursor-pointer font-medium transition-colors"
+          @click="emit('openNote', contextMenu.note!); closeContextMenu();"
+          class="w-full px-3 py-1.5 text-left text-gray-800 hover:bg-blue-50 hover:text-blue-600 flex items-center gap-2 cursor-pointer font-medium transition-colors"
         >
-          <div class="flex items-center gap-2">
-            <AppWindow class="w-3.5 h-3.5 text-blue-600" />
-            <span>在标签页中打开</span>
-          </div>
-          <span class="text-[10px] text-gray-400">Enter</span>
-        </button>
-
-        <!-- Open in New Tab -->
-        <button
-          @click="emit('openNoteInNewTab', contextMenu.note!); closeContextMenu();"
-          class="w-full px-3 py-1.5 text-left text-gray-700 hover:bg-gray-50 flex items-center gap-2 cursor-pointer transition-colors"
-        >
-          <ExternalLink class="w-3.5 h-3.5 text-gray-400" />
-          <span>新建网页打开</span>
+          <ExternalLink class="w-3.5 h-3.5 text-blue-600" />
+          <span>打开笔记</span>
         </button>
       </div>
 

@@ -26,7 +26,6 @@ import BookmarkModal from './BookmarkModal.vue';
 import BookmarkCategoryModal from './BookmarkCategoryModal.vue';
 
 type BookmarkSortMode = 'custom' | 'updatedDesc' | 'titleAsc' | 'titleDesc';
-const STORAGE_KEY_BOOKMARK_SORT = 'fengye_bookmarks_sort_mode_v1';
 
 const SORT_OPTIONS: { value: BookmarkSortMode; label: string; shortLabel: string }[] = [
   { value: 'custom', label: '自定义排序（支持拖拽）', shortLabel: '自定义排序' },
@@ -40,6 +39,7 @@ const props = defineProps<{
   categories: BookmarkCategory[];
   initialCategoryId?: string;
   highlightedBookmarkId?: string;
+  initialSortMode?: string;
 }>();
 
 const emit = defineEmits<{
@@ -81,6 +81,7 @@ const emit = defineEmits<{
     subFolderCount: number
   ): void;
   (e: 'copy-success', message: string): void;
+  (e: 'update-sort-mode', mode: string): void;
 }>();
 
 // Selected tree node: 'all' or a BookmarkCategory.id
@@ -88,20 +89,24 @@ const activeCategoryId = ref<string>(props.initialCategoryId || 'all');
 const isTreeOpen = ref<boolean>(true);
 const draggedOverCategoryId = ref<string | null>(null);
 
-// Sort mode & drag-and-drop reorder state
-const sortMode = ref<BookmarkSortMode>(
-  (() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY_BOOKMARK_SORT) as BookmarkSortMode | null;
-      if (saved && ['custom', 'updatedDesc', 'titleAsc', 'titleDesc'].includes(saved)) {
-        return saved;
-      }
-    } catch {}
-    return 'custom';
-  })()
-);
+// Sort mode & drag-and-drop reorder state (persisted on server via user_settings)
+function parseSortMode(raw?: string): BookmarkSortMode {
+  if (raw && ['custom', 'updatedDesc', 'titleAsc', 'titleDesc'].includes(raw)) {
+    return raw as BookmarkSortMode;
+  }
+  return 'custom';
+}
+
+const sortMode = ref<BookmarkSortMode>(parseSortMode(props.initialSortMode));
 const isSortMenuOpen = ref<boolean>(false);
 const sortDropdownRef = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.initialSortMode,
+  (val) => {
+    sortMode.value = parseSortMode(val);
+  }
+);
 
 const draggingBookmarkId = ref<string | null>(null);
 const dragOverBookmarkId = ref<string | null>(null);
@@ -114,9 +119,7 @@ const currentSortShortLabel = computed(
 function setSortMode(mode: BookmarkSortMode) {
   sortMode.value = mode;
   isSortMenuOpen.value = false;
-  try {
-    localStorage.setItem(STORAGE_KEY_BOOKMARK_SORT, mode);
-  } catch {}
+  emit('update-sort-mode', mode);
 }
 
 // Batch selection state

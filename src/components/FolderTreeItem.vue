@@ -147,7 +147,7 @@ function onDrop(e: DragEvent) {
       <div
         v-if="draggedOverFolderId === folder.id && draggedDropPosition === 'before'"
         class="absolute left-0 right-0 -top-0.5 z-30 h-1 bg-blue-500 rounded-full pointer-events-none flex items-center shadow-xs"
-        :style="{ left: `${8 + level * 14}px` }"
+        :style="{ left: `${6 + level * 11}px` }"
       >
         <div class="w-2 h-2 rounded-full bg-blue-600 -ml-1 border-2 border-white shadow-xs"></div>
       </div>
@@ -161,9 +161,9 @@ function onDrop(e: DragEvent) {
         @dragleave="onDragLeave"
         @drop="onDrop"
         @click="handleFolderClick"
-        :style="{ paddingLeft: `${8 + level * 14}px` }"
+        :style="{ paddingLeft: `${6 + level * 11}px` }"
         :class="[
-          'group relative flex items-center justify-between pr-2 py-1.5 rounded-md text-sm cursor-pointer transition-all duration-150',
+          'group relative flex items-center justify-between pr-1.5 py-1.5 rounded-md text-xs cursor-pointer transition-all duration-150',
           currentView === 'folder' && activeFolderId === folder.id
             ? 'bg-[#e8f1fd] text-blue-600 font-medium shadow-xs'
             : 'text-gray-700 hover:bg-gray-50 hover:text-gray-900',
@@ -176,7 +176,7 @@ function onDrop(e: DragEvent) {
         ]"
       >
         <!-- Left: Expand Arrow, Icon & Name -->
-        <div class="flex items-center gap-1.5 truncate flex-1 mr-1">
+        <div class="flex items-center gap-1 truncate flex-1 mr-1">
           <!-- Expand/Collapse Chevron (if has subfolders or can toggle) -->
           <button
             @click="handleToggleCollapse"
@@ -184,31 +184,31 @@ function onDrop(e: DragEvent) {
             :title="folder.isOpen ? '折叠' : '展开'"
           >
             <template v-if="subfolders.length > 0">
-              <ChevronDown v-if="folder.isOpen" class="w-3.5 h-3.5" />
-              <ChevronRight v-else class="w-3.5 h-3.5" />
+              <ChevronDown v-if="folder.isOpen" class="w-3 h-3" />
+              <ChevronRight v-else class="w-3 h-3" />
             </template>
-            <span v-else class="w-3.5 h-3.5 inline-block"></span>
+            <span v-else class="w-3 h-3 inline-block"></span>
           </button>
 
           <!-- Folder Icon -->
           <component
             :is="currentView === 'folder' && activeFolderId === folder.id ? FolderOpen : FolderIcon"
             :class="[
-              'w-4 h-4 shrink-0 transition-colors',
+              'w-3.5 h-3.5 shrink-0 transition-colors',
               currentView === 'folder' && activeFolderId === folder.id
                 ? 'text-blue-600'
                 : 'text-amber-400 fill-amber-400/20'
             ]"
           />
 
-          <span class="truncate text-[13px] tracking-tight">{{ folder.name }}</span>
+          <span class="truncate text-[12.5px] tracking-tight">{{ folder.name }}</span>
         </div>
 
         <!-- Right: Note count & Quick actions -->
-        <div class="flex items-center gap-1 shrink-0">
+        <div class="flex items-center gap-0.5 shrink-0">
           <!-- Count badge -->
           <span
-            class="text-[11px] px-1.5 py-0.2 rounded text-gray-400 group-hover:text-gray-500"
+            class="text-[11px] px-1 py-0.2 rounded text-gray-400 group-hover:text-gray-500"
             :class="{ 'text-blue-600 font-normal': currentView === 'folder' && activeFolderId === folder.id }"
           >
             {{ getFolderNoteCount(folder.id) }}
@@ -279,14 +279,14 @@ function onDrop(e: DragEvent) {
       <div
         v-if="draggedOverFolderId === folder.id && draggedDropPosition === 'after'"
         class="absolute left-0 right-0 -bottom-0.5 z-30 h-1 bg-blue-500 rounded-full pointer-events-none flex items-center shadow-xs"
-        :style="{ left: `${8 + level * 14}px` }"
+        :style="{ left: `${6 + level * 11}px` }"
       >
         <div class="w-2 h-2 rounded-full bg-blue-600 -ml-1 border-2 border-white shadow-xs"></div>
       </div>
     </div>
 
     <!-- Recursive Subfolder rendering -->
-    <div v-if="folder.isOpen && subfolders.length > 0" class="mt-0.5 space-y-0.5">
+    <div v-if="folder.isOpen && subfolders.length > 0" class="mt-1 space-y-1">
       <FolderTreeItem
         v-for="sub in subfolders"
         :key="sub.id"

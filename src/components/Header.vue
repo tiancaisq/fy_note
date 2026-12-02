@@ -3,11 +3,7 @@ import { ref, onMounted, onUnmounted } from 'vue';
 import {
   Search,
   User,
-  Cloud,
-  CloudOff,
   RefreshCw,
-  Check,
-  AlertCircle,
   Download,
   Upload,
   Folder as FolderIcon,
@@ -15,11 +11,11 @@ import {
   Sparkles,
   X,
   Keyboard,
-  Server,
   Bookmark,
-  ExternalLink
+  ExternalLink,
+  Database
 } from 'lucide-vue-next';
-import { SearchResultItem, BookmarkSearchResultItem, SyncStatus } from '../types';
+import { SearchResultItem, BookmarkSearchResultItem } from '../types';
 import FileFormatIcon from './icons/FileFormatIcon.vue';
 import BookmarkIconBadge from './BookmarkIconBadge.vue';
 
@@ -33,9 +29,9 @@ const props = defineProps<{
     bookmarkMatches?: BookmarkSearchResultItem[];
     totalCount: number;
   };
+  isSearching?: boolean;
+  isRefreshing?: boolean;
   activeFolderName?: string;
-  syncStatus?: SyncStatus;
-  lastSyncedAt?: number | null;
 }>();
 
 const emit = defineEmits<{
@@ -46,7 +42,7 @@ const emit = defineEmits<{
   (e: 'selectSearchResult', item: SearchResultItem): void;
   (e: 'selectBookmarkSearchResult', item: BookmarkSearchResultItem): void;
   (e: 'openShortcuts'): void;
-  (e: 'openCloudSync'): void;
+  (e: 'refresh'): void;
 }>();
 
 const isUserMenuOpen = ref(false);
@@ -92,7 +88,6 @@ defineExpose({
   focusSearch,
 });
 
-// Click outside detection for search dropdown & user menu
 function handleClickOutside(e: MouseEvent) {
   const target = e.target as Node;
   if (searchContainerRef.value && !searchContainerRef.value.contains(target)) {
@@ -120,19 +115,35 @@ onUnmounted(() => {
   document.removeEventListener('keydown', handleKeyDown);
 });
 
-// Helper to highlight matching text in title/snippets safely
-function highlightMatch(text: string, query: string): string {
-  if (!query || !text) return text;
-  const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const regex = new RegExp(`(${escaped})`, 'gi');
-  return text.replace(regex, '<mark class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">$1</mark>');
+interface HighlightPart {
+  text: string;
+  highlight: boolean;
+}
+
+// Safely split raw text into matched/unmatched segments (trimmed query, no HTML-entity corruption or v-html)
+function getHighlightParts(text: string, query: string): HighlightPart[] {
+  const raw = String(text || '');
+  const q = String(query || '').trim();
+  if (!raw || !q) return [{ text: raw, highlight: false }];
+
+  const escapedQuery = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const regex = new RegExp(`(${escapedQuery})`, 'gi');
+  const parts = raw.split(regex);
+  const lowerQ = q.toLowerCase();
+
+  return parts
+    .filter((p) => p.length > 0)
+    .map((p) => ({
+      text: p,
+      highlight: p.toLowerCase() === lowerQ,
+    }));
 }
 </script>
 
 <template>
   <header id="app-header" class="h-14 bg-white border-b border-gray-100 px-4 flex items-center justify-between shrink-0 select-none z-30 relative">
     <!-- Brand Logo and Title -->
-    <div id="brand-logo-container" class="flex items-center gap-2.5 w-60 shrink-0">
+    <div id="brand-logo-container" class="flex items-center gap-2.5 w-[216px] shrink-0">
       <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center shadow-sm text-white shrink-0">
         <svg class="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
           <path d="M12 2C11.5 4.5 9 6.5 6.5 7C7 9.5 5 12 2 12C4.5 12.5 6.5 15 7 17.5C9.5 17 12 19 12 22C12.5 19.5 15 17.5 17.5 17C17 14.5 19 12 22 12C19.5 11.5 17.5 9 17 6.5C14.5 7 12 5 12 2Z" />
@@ -140,11 +151,11 @@ function highlightMatch(text: string, query: string): string {
       </div>
       <h1 class="text-base font-bold text-gray-900 tracking-tight flex items-center gap-1.5 whitespace-nowrap">
         枫叶云笔记
-        <span class="text-[10px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">v3.0</span>
+        <span class="text-[10px] font-medium text-blue-600 bg-blue-50 px-1.5 py-0.5 rounded">v4.0</span>
       </h1>
     </div>
 
-    <!-- Center Global Search Bar with Shortcut Badge and Grouped Dropdown Preview -->
+    <!-- Center Server-Side Global Search Bar -->
     <div id="search-bar-container" ref="searchContainerRef" class="flex-1 max-w-xl mx-4 relative">
       <div class="relative flex items-center">
         <Search class="w-4 h-4 text-gray-400 absolute left-3.5 pointer-events-none" />
@@ -155,12 +166,13 @@ function highlightMatch(text: string, query: string): string {
           :value="searchQuery"
           @input="handleSearchInput"
           @focus="handleSearchFocus"
-          placeholder="全局搜索笔记、书签标题、网址或标签..."
+          placeholder="服务端全文搜索笔记标题、正文、标签或书签..."
           class="w-full h-8.5 pl-9 pr-8 bg-[#f5f6f8] text-sm text-gray-800 placeholder-gray-400 rounded-lg border border-transparent focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all outline-none"
         />
 
-        <!-- Right Clear button -->
+        <!-- Right Clear / Loading indicator -->
         <div v-if="searchQuery" class="absolute right-2.5 flex items-center gap-1.5">
+          <RefreshCw v-if="isSearching" class="w-3.5 h-3.5 text-blue-500 animate-spin" />
           <button
             @click="clearSearch"
             id="clear-search-btn"
@@ -172,25 +184,27 @@ function highlightMatch(text: string, query: string): string {
         </div>
       </div>
 
-      <!-- Global Search Results Dropdown (Grouped & Prioritized) -->
+      <!-- Global Search Results Dropdown -->
       <div
         v-if="isSearchDropdownOpen && searchQuery.trim()"
         id="search-dropdown-menu"
         class="absolute left-0 right-0 top-11 bg-white rounded-xl shadow-2xl border border-gray-200 max-h-[70vh] overflow-y-auto z-50 animate-in fade-in duration-100 divide-y divide-gray-100"
       >
-        <!-- Search Stats Header -->
         <div class="px-4 py-2 bg-gray-50/80 flex items-center justify-between text-xs text-gray-500">
-          <span>共找到 <strong class="text-blue-600 font-semibold tabular-nums">{{ searchResults.totalCount }}</strong> 条匹配结果</span>
-          <span class="text-[11px] text-gray-400">包含笔记与网站书签</span>
+          <span v-if="isSearching">正在从服务器检索...</span>
+          <span v-else>
+            共找到 <strong class="text-blue-600 font-semibold tabular-nums">{{ searchResults.totalCount }}</strong> 条匹配结果
+          </span>
+          <span class="text-[11px] text-gray-400">服务端实时检索</span>
         </div>
 
         <!-- Empty Results -->
-        <div v-if="searchResults.totalCount === 0" class="py-10 text-center text-gray-400 text-xs">
+        <div v-if="!isSearching && searchResults.totalCount === 0" class="py-10 text-center text-gray-400 text-xs">
           <p>未找到包含「{{ searchQuery }}」的相关笔记或书签</p>
           <p class="mt-1 text-[11px] text-gray-400">试试搜索其它关键词、域名或标签</p>
         </div>
 
-        <!-- Group 1: Current Folder Matches (Prioritized) -->
+        <!-- Group 1: Current Folder Matches -->
         <div v-if="searchResults.currentFolderMatches.length > 0" class="py-2">
           <div class="px-4 py-1 flex items-center justify-between text-xs font-semibold text-blue-600 bg-blue-50/50">
             <span class="flex items-center gap-1.5">
@@ -209,14 +223,15 @@ function highlightMatch(text: string, query: string): string {
               @click="selectResult(item)"
               class="px-4 py-2.5 hover:bg-blue-50/40 cursor-pointer transition-colors group"
             >
-              <!-- Top Row: Icon, Title & Tags -->
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 truncate">
                   <FileFormatIcon :format="item.note.format || item.note.type" size="xs" />
-                  <span
-                    class="text-sm font-medium text-gray-800 group-hover:text-blue-600 truncate"
-                    v-html="highlightMatch(item.note.title, searchQuery)"
-                  ></span>
+                  <span class="text-sm font-medium text-gray-800 group-hover:text-blue-600 truncate">
+                    <template v-for="(part, idx) in getHighlightParts(item.note.title, searchQuery)" :key="idx">
+                      <mark v-if="part.highlight" class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </span>
                 </div>
                 <div class="flex items-center gap-1 shrink-0 text-xs text-gray-400">
                   <Clock class="w-3 h-3 text-gray-400" />
@@ -224,14 +239,16 @@ function highlightMatch(text: string, query: string): string {
                 </div>
               </div>
 
-              <!-- Middle: Content Snippet preview with highlight -->
               <p
                 v-if="item.matchedContentSnippet"
-                class="text-xs text-gray-500 line-clamp-1 mt-1 pl-7 font-mono"
-                v-html="highlightMatch(item.matchedContentSnippet, searchQuery)"
-              ></p>
+                class="text-xs text-gray-500 line-clamp-2 break-words leading-relaxed mt-1 pl-7 font-mono"
+              >
+                <template v-for="(part, idx) in getHighlightParts(item.matchedContentSnippet, searchQuery)" :key="idx">
+                  <mark v-if="part.highlight" class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">{{ part.text }}</mark>
+                  <template v-else>{{ part.text }}</template>
+                </template>
+              </p>
 
-              <!-- Bottom: Full Folder Path badge -->
               <div class="mt-1.5 pl-7 flex items-center gap-1.5 text-[11px] text-gray-400">
                 <FolderIcon class="w-3 h-3 text-amber-500" />
                 <span class="text-gray-600 font-medium truncate">{{ item.folderPath }}</span>
@@ -259,14 +276,15 @@ function highlightMatch(text: string, query: string): string {
               @click="selectResult(item)"
               class="px-4 py-2.5 hover:bg-gray-50 cursor-pointer transition-colors group"
             >
-              <!-- Top Row: Icon, Title & Tags -->
               <div class="flex items-center justify-between gap-2">
                 <div class="flex items-center gap-2 truncate">
                   <FileFormatIcon :format="item.note.format || item.note.type" size="xs" />
-                  <span
-                    class="text-sm font-medium text-gray-800 group-hover:text-blue-600 truncate"
-                    v-html="highlightMatch(item.note.title, searchQuery)"
-                  ></span>
+                  <span class="text-sm font-medium text-gray-800 group-hover:text-blue-600 truncate">
+                    <template v-for="(part, idx) in getHighlightParts(item.note.title, searchQuery)" :key="idx">
+                      <mark v-if="part.highlight" class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </span>
                 </div>
                 <div class="flex items-center gap-1 shrink-0 text-xs text-gray-400">
                   <Clock class="w-3 h-3 text-gray-400" />
@@ -274,14 +292,16 @@ function highlightMatch(text: string, query: string): string {
                 </div>
               </div>
 
-              <!-- Middle: Content Snippet -->
               <p
                 v-if="item.matchedContentSnippet"
-                class="text-xs text-gray-500 line-clamp-1 mt-1 pl-7 font-mono"
-                v-html="highlightMatch(item.matchedContentSnippet, searchQuery)"
-              ></p>
+                class="text-xs text-gray-500 line-clamp-2 break-words leading-relaxed mt-1 pl-7 font-mono"
+              >
+                <template v-for="(part, idx) in getHighlightParts(item.matchedContentSnippet, searchQuery)" :key="idx">
+                  <mark v-if="part.highlight" class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">{{ part.text }}</mark>
+                  <template v-else>{{ part.text }}</template>
+                </template>
+              </p>
 
-              <!-- Bottom: Full Folder Path badge -->
               <div class="mt-1.5 pl-7 flex items-center gap-1.5 text-[11px] text-gray-400">
                 <FolderIcon class="w-3 h-3 text-amber-500" />
                 <span class="text-gray-600 font-medium truncate">{{ item.folderPath }}</span>
@@ -317,17 +337,21 @@ function highlightMatch(text: string, query: string): string {
                     :icon-url="bmItem.bookmark.iconUrl"
                     size="xs"
                   />
-                  <span
-                    class="text-sm font-medium text-gray-800 group-hover:text-blue-600 truncate"
-                    v-html="highlightMatch(bmItem.bookmark.title, searchQuery)"
-                  ></span>
+                  <span class="text-sm font-medium text-gray-800 group-hover:text-blue-600 truncate">
+                    <template v-for="(part, idx) in getHighlightParts(bmItem.bookmark.title, searchQuery)" :key="idx">
+                      <mark v-if="part.highlight" class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
+                  </span>
                 </div>
                 <div class="mt-1 pl-5.5 text-[11px] text-gray-400 truncate">
-                  <span class="font-mono text-gray-500" v-html="highlightMatch(bmItem.host, searchQuery)"></span>
-                  <span> · {{ bmItem.categoryName }}</span>
-                  <span v-if="bmItem.bookmark.tags && bmItem.bookmark.tags.length > 0">
-                    · {{ bmItem.bookmark.tags.slice(0, 3).map((t) => `#${t}`).join(' · ') }}
+                  <span class="font-mono text-gray-500">
+                    <template v-for="(part, idx) in getHighlightParts(bmItem.host, searchQuery)" :key="idx">
+                      <mark v-if="part.highlight" class="bg-amber-200 text-amber-900 px-0.5 rounded font-semibold">{{ part.text }}</mark>
+                      <template v-else>{{ part.text }}</template>
+                    </template>
                   </span>
+                  <span> · {{ bmItem.categoryName }}</span>
                 </div>
               </div>
 
@@ -348,9 +372,8 @@ function highlightMatch(text: string, query: string): string {
       </div>
     </div>
 
-    <!-- Right Profile, Shortcuts & Quick Actions -->
-    <div id="header-right-actions" class="flex items-center gap-2 sm:gap-3 shrink-0 relative">
-      <!-- Shortcuts cheat sheet button -->
+    <!-- Right Quick Actions -->
+    <div id="header-right-actions" class="flex items-center gap-2 sm:gap-2.5 shrink-0 relative">
       <button
         id="btn-shortcuts-guide"
         @click="emit('openShortcuts')"
@@ -361,90 +384,41 @@ function highlightMatch(text: string, query: string): string {
         <span class="hidden md:inline">快捷键</span>
       </button>
 
-      <!-- Dynamic Cloud Sync Status Badge Button -->
       <button
-        id="btn-cloud-sync-status"
-        @click="emit('openCloudSync')"
-        class="flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border transition-all cursor-pointer select-none group"
-        :class="[
-          syncStatus === 'synced'
-            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-700 hover:bg-emerald-100/80'
-            : syncStatus === 'syncing'
-            ? 'bg-blue-50/80 border-blue-200 text-blue-700 hover:bg-blue-100/80'
-            : syncStatus === 'unsynced'
-            ? 'bg-amber-50/80 border-amber-200 text-amber-700 hover:bg-amber-100/80'
-            : syncStatus === 'error'
-            ? 'bg-rose-50/80 border-rose-200 text-rose-700 hover:bg-rose-100/80'
-            : 'bg-slate-100/80 border-slate-200 text-slate-600 hover:bg-slate-200/80 hover:text-slate-800'
-        ]"
-        :title="
-          syncStatus === 'synced'
-            ? '云端已同步 (点击打开同步配置与差异面板)'
-            : syncStatus === 'syncing'
-            ? '正在与云端同步中...'
-            : syncStatus === 'unsynced'
-            ? '有待同步的内容 (点击立即同步)'
-            : syncStatus === 'error'
-            ? '同步异常 (点击查看错误并重试)'
-            : '未配置云端 (当前为纯本地存储模式，点击配置云端API)'
-        "
+        id="btn-refresh-server"
+        @click="emit('refresh')"
+        :disabled="isRefreshing"
+        class="flex items-center gap-1 text-xs text-gray-600 hover:text-blue-600 hover:bg-blue-50 px-2.5 py-1 rounded-md border border-gray-200/80 transition-colors cursor-pointer disabled:opacity-60"
+        title="从服务器重新拉取最新数据"
       >
-        <!-- Icons according to sync status -->
-        <template v-if="syncStatus === 'synced'">
-          <Cloud class="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-          <span class="font-medium">云端已同步</span>
-        </template>
-        <template v-else-if="syncStatus === 'syncing'">
-          <RefreshCw class="w-3.5 h-3.5 text-blue-500 animate-spin shrink-0" />
-          <span class="font-medium">正在同步...</span>
-        </template>
-        <template v-else-if="syncStatus === 'unsynced'">
-          <Cloud class="w-3.5 h-3.5 text-amber-500 shrink-0" />
-          <span class="font-medium">待同步</span>
-        </template>
-        <template v-else-if="syncStatus === 'error'">
-          <AlertCircle class="w-3.5 h-3.5 text-rose-500 shrink-0" />
-          <span class="font-medium">同步失败</span>
-        </template>
-        <template v-else>
-          <CloudOff class="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span class="text-slate-600">未同步</span>
-        </template>
+        <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin text-blue-500': isRefreshing }" />
+        <span class="hidden sm:inline">刷新</span>
       </button>
 
-      <!-- User Avatar Profile Dropdown -->
+      <!-- User Profile Dropdown -->
       <div ref="userMenuContainerRef" class="relative">
         <button
           id="user-profile-menu-btn"
           @click="isUserMenuOpen = !isUserMenuOpen"
           class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors border border-slate-200 cursor-pointer"
-          title="用户中心"
+          title="数据与工具"
         >
           <User class="w-4 h-4 text-slate-500" />
         </button>
 
-        <!-- Dropdown Menu -->
         <div
           v-if="isUserMenuOpen"
           id="user-profile-dropdown"
-          class="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-in fade-in zoom-in-95 duration-100"
+          class="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-in fade-in zoom-in-95 duration-100"
           @click.stop
         >
           <div class="px-4 py-2.5 border-b border-gray-100">
-            <p class="text-xs text-gray-400">当前存储模式</p>
-            <div class="flex items-center gap-1.5 mt-0.5">
-              <span class="text-sm font-semibold text-gray-800">
-                {{ syncStatus === 'synced' ? '云端已连接' : syncStatus === 'unconfigured' ? '本地存储模式' : '云端同步中' }}
-              </span>
-              <span
-                class="text-[10px] px-1.5 py-0.2 rounded-full font-medium"
-                :class="syncStatus === 'synced' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'"
-              >
-                {{ syncStatus === 'synced' ? 'Online' : 'Local' }}
-              </span>
+            <div class="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
+              <Database class="w-3.5 h-3.5 text-blue-600" />
+              <span>服务端数据库直连</span>
             </div>
             <div class="mt-2 flex items-center justify-between text-xs text-gray-500">
-              <span>本地笔记</span>
+              <span>笔记总数</span>
               <span class="font-medium text-blue-600 tabular-nums">{{ notesCount }} 篇</span>
             </div>
             <div v-if="bookmarksCount !== undefined" class="mt-1 flex items-center justify-between text-xs text-gray-500">
@@ -455,49 +429,28 @@ function highlightMatch(text: string, query: string): string {
 
           <div class="py-1 text-sm text-gray-700">
             <button
-              @click="emit('openCloudSync'); isUserMenuOpen = false;"
-              class="w-full px-4 py-2 text-left hover:bg-blue-50 text-blue-600 flex items-center justify-between cursor-pointer font-medium"
-            >
-              <div class="flex items-center gap-2.5">
-                <Server class="w-4 h-4 text-blue-500" />
-                <span>云端同步设置</span>
-              </div>
-              <span class="text-xs text-blue-500">配置</span>
-            </button>
-            <button
               @click="emit('openShortcuts'); isUserMenuOpen = false;"
-              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center justify-between cursor-pointer"
+              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2.5 cursor-pointer"
             >
-              <div class="flex items-center gap-2.5">
-                <Keyboard class="w-4 h-4 text-gray-400" />
-                <span>编辑器快捷键</span>
-              </div>
+              <Keyboard class="w-4 h-4 text-gray-400" />
+              <span>编辑器快捷键</span>
             </button>
             <button
               @click="emit('openImport'); isUserMenuOpen = false;"
               id="user-menu-import-btn"
-              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center justify-between cursor-pointer"
+              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2.5 cursor-pointer"
             >
-              <div class="flex items-center gap-2.5">
-                <Upload class="w-4 h-4 text-gray-400" />
-                <span>导入 Markdown 文件</span>
-              </div>
+              <Upload class="w-4 h-4 text-gray-400" />
+              <span>导入笔记文件</span>
             </button>
             <button
               @click="emit('exportAll'); isUserMenuOpen = false;"
               id="user-menu-export-btn"
-              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center justify-between cursor-pointer"
+              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2.5 cursor-pointer"
             >
-              <div class="flex items-center gap-2.5">
-                <Download class="w-4 h-4 text-gray-400" />
-                <span>导出全量笔记备份</span>
-              </div>
+              <Download class="w-4 h-4 text-gray-400" />
+              <span>导出服务端全量备份</span>
             </button>
-          </div>
-
-          <div class="border-t border-gray-100 pt-1 text-xs text-gray-400 px-4 py-1.5 flex items-center justify-between">
-            <span>枫叶云笔记 Web</span>
-            <span class="flex items-center gap-1 text-emerald-600"><Check class="w-3 h-3" /> 服务正常</span>
           </div>
         </div>
       </div>

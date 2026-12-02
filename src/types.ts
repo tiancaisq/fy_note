@@ -14,11 +14,21 @@ export type NoteFormat = 'markdown' | 'mindmap' | 'drawio' | 'text';
 export interface Note {
   id: string;
   title: string;
-  content: string; // Markdown text, KityMinder JSON string, OR Draw.io XML
+  /**
+   * Optional on metadata list queries — loaded on demand via GET /api/notes/:id
+   * from the separated `note_contents` table when opening a note.
+   */
+  content?: string;
+  /** Server-extracted plain-text summary for fast list/timeline display */
+  summary?: string;
   folderId: string;
   createdAt: string; // e.g. '2025-12-30 10:06:00'
   updatedAt: string;
   updatedAtMs?: number;
+  wordCount?: number;
+  contentSize?: number;
+  contentVersion?: number;
+  contentLoaded?: boolean;
   isStarred: boolean;
   isFavorite?: boolean;
   isShared?: boolean;
@@ -89,35 +99,4 @@ export interface BookmarkSearchResultItem {
   bookmark: Bookmark;
   categoryName: string;
   host: string;
-}
-
-export type SyncStatus = 'unconfigured' | 'synced' | 'syncing' | 'unsynced' | 'error';
-
-export interface CloudConfig {
-  enabled: boolean;
-  apiUrl: string;
-  apiToken: string;
-  userId?: string;
-  autoSync: boolean;
-  lastSyncedAt?: number | null;
-}
-
-export interface SyncDiffResult {
-  localOnlyNotes: number;
-  localUpdatedNotes: number;
-  cloudOnlyNotes: number;
-  cloudUpdatedNotes: number;
-  localOnlyFolders: number;
-  cloudOnlyFolders: number;
-  localUpdatedFolders?: number;
-  cloudUpdatedFolders?: number;
-  localOnlyBookmarks?: number;
-  localUpdatedBookmarks?: number;
-  cloudOnlyBookmarks?: number;
-  cloudUpdatedBookmarks?: number;
-  localOnlyBookmarkCategories?: number;
-  localUpdatedBookmarkCategories?: number;
-  cloudOnlyBookmarkCategories?: number;
-  cloudUpdatedBookmarkCategories?: number;
-  totalDiff: number;
 }

@@ -114,7 +114,7 @@ const filteredTimelineNotes = computed(() => {
     list = list.filter(
       (n) =>
         n.title.toLowerCase().includes(q) ||
-        n.content.toLowerCase().includes(q) ||
+        (n.summary || '').toLowerCase().includes(q) ||
         n.tags.some((t) => t.toLowerCase().includes(q))
     );
   }

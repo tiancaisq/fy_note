@@ -350,6 +350,54 @@ async function initKityMinder() {
       enableAnimation: true
     });
 
+    // Position node collapse/expand (+/-) icon on the right side of each node
+    const positionExpanderRight = (expander: any, node: any, fallbackBox?: any) => {
+      if (!expander || !node || !node.parent) return;
+      const contentBox = typeof node.getContentBox === 'function' ? node.getContentBox() : fallbackBox;
+      if (!contentBox || typeof contentBox.right !== 'number' || typeof contentBox.cy !== 'number') {
+        return;
+      }
+      const radius = typeof expander.radius === 'number' ? expander.radius : 6;
+      const strokeWidth = Number(node.getStyle?.('stroke-width')) || 1;
+      expander.setTranslate(contentBox.right + radius + strokeWidth, contentBox.cy);
+    };
+
+    try {
+      const rendererClasses = minder._rendererClasses;
+      if (rendererClasses && typeof rendererClasses === 'object') {
+        Object.values(rendererClasses).forEach((list: any) => {
+          if (!Array.isArray(list)) return;
+          list.forEach((RendererCls: any) => {
+            const proto = RendererCls?.prototype;
+            if (!proto || proto.__rightExpanderPatched) return;
+            const typeName =
+              typeof proto.getType === 'function' ? proto.getType() : RendererCls?.name || '';
+            if (typeName === 'ExpanderRenderer' && typeof proto.update === 'function') {
+              const origUpdate = proto.update;
+              proto.update = function (expander: any, node: any, box: any) {
+                const res = origUpdate.call(this, expander, node, box);
+                positionExpanderRight(expander || this.expander, node, box);
+                return res;
+              };
+              proto.__rightExpanderPatched = true;
+            }
+          });
+        });
+      }
+    } catch {
+      // Fallback handled by layoutapply listener below
+    }
+
+    minder.on('layoutapply', (e: any) => {
+      const node = e?.node;
+      if (!node || !node.parent) return;
+      const r = typeof node.getRenderer === 'function' ? node.getRenderer('ExpanderRenderer') : null;
+      const shape = r && typeof r.getRenderShape === 'function' ? r.getRenderShape() : null;
+      if (shape) {
+        positionExpanderRight(shape, node);
+      }
+    });
+
     (window as any).currentMinder = minder;
     minderInstance.value = minder;
 
@@ -2840,36 +2888,6 @@ onUnmounted(() => {
         : 'relative w-full h-full'
     ]"
   >
-      <!-- Document Tab Header Toolbar -->
-      <div class="h-12 px-4 sm:px-5 bg-white border-b border-gray-100 flex items-center justify-between shrink-0 select-none z-30 gap-3">
-        <!-- Left: Mindmap Icon + Title -->
-        <div class="flex items-center gap-2.5 flex-1 min-w-0">
-          <MindmapIcon size="sm" class="shrink-0" />
-
-          <input
-            id="mindmap-title-input"
-            v-model="localTitle"
-            @input="handleContentChange"
-            @blur="flushSaveNow"
-            placeholder="输入思维导图标题..."
-            class="text-sm sm:text-base font-bold text-gray-900 placeholder-gray-300 border border-transparent hover:border-gray-200 focus:border-emerald-300 focus:bg-slate-50/60 rounded-md px-2 py-1 outline-none bg-transparent flex-1 min-w-[120px] truncate transition-colors"
-          />
-        </div>
-
-        <!-- Mode Switches & Actions -->
-        <div class="flex items-center gap-2 shrink-0">
-          <!-- Fullscreen Toggle -->
-          <button
-            @click="isFullscreen = !isFullscreen"
-            class="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-gray-50 rounded-md transition-colors cursor-pointer"
-            :title="isFullscreen ? '退出专注全屏 (Esc)' : '专注全屏模式'"
-          >
-            <Minimize2 v-if="isFullscreen" class="w-4 h-4" />
-            <Maximize2 v-else class="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
       <!-- KityMinder Ribbon Navigation Tab Container -->
       <div id="mindmap-ribbon-container" class="relative z-30 shrink-0 select-none">
         <!-- Tab Headers -->
@@ -3867,138 +3885,11 @@ onUnmounted(() => {
       </div>
       </div>
 
-      <!-- Editor Footer: Tags & Breadcrumb & Zoom & Status -->
-      <div class="h-10 px-4 sm:px-6 bg-white border-t border-gray-100 flex items-center justify-between text-xs text-gray-400 shrink-0 select-none z-20 gap-3">
-        <!-- Left Group: Tags + Breadcrumb Bar + Zoom Controls -->
-        <div class="flex items-center gap-3 overflow-hidden flex-1 min-w-0">
-          <!-- Tag List -->
-          <div class="flex items-center gap-1.5 overflow-x-auto py-1 shrink-0 max-w-[35%] sm:max-w-[40%] scrollbar-none">
-            <span
-              v-for="tag in localTags"
-              :key="tag"
-              class="bg-emerald-50 text-emerald-700 px-2 py-0.5 rounded text-[11px] flex items-center gap-1 shrink-0"
-            >
-              #{{ tag }}
-              <button @click="removeTag(tag)" class="hover:text-emerald-900 text-xs cursor-pointer">×</button>
-            </span>
-            <input
-              v-model="newTagInput"
-              @keydown.enter.prevent="addTag"
-              placeholder="+ 添加导图标签 (回车)"
-              class="bg-transparent border-none outline-none text-[11px] text-gray-600 placeholder-gray-300 w-28 shrink-0"
-            />
-          </div>
-
-          <!-- Divider -->
-          <div class="h-4 w-px bg-gray-200 shrink-0"></div>
-
-          <!-- Breadcrumb Navigation Bar (放在底部添加脑图标签的右侧) -->
-          <div
-            id="mindmap-breadcrumb-bar"
-            class="flex items-center gap-1 text-xs text-gray-600 flex-1 min-w-0 overflow-x-auto scrollbar-none py-1"
-          >
-            <div class="flex items-center gap-1 text-gray-400 shrink-0 text-[11px] font-medium mr-0.5">
-              <Compass class="w-3.5 h-3.5 text-emerald-600" />
-              <span>当前路径:</span>
-            </div>
-
-            <template v-if="breadcrumbTrail.length > 0">
-              <div
-                v-for="(item, idx) in breadcrumbTrail"
-                :key="item.id"
-                class="flex items-center gap-1 shrink-0"
-              >
-                <!-- Separator Chevron -->
-                <ChevronRight v-if="idx > 0" class="w-3 h-3 text-gray-300 shrink-0" />
-
-                <!-- Breadcrumb Node Pill + Dropdown Container -->
-                <div class="breadcrumb-node-pill relative inline-flex items-center">
-                  <!-- Main Jump Button -->
-                  <button
-                    @click="locateNode(item.node)"
-                    :class="[
-                      'px-2 py-0.5 rounded-l text-xs font-medium transition-all max-w-36 sm:max-w-48 truncate flex items-center gap-1 cursor-pointer',
-                      idx === breadcrumbTrail.length - 1
-                        ? 'bg-emerald-50 text-emerald-700 font-bold border border-emerald-300/80 shadow-2xs'
-                        : 'text-gray-600 hover:text-emerald-700 hover:bg-gray-100'
-                    ]"
-                    :title="`定位至: ${item.text}`"
-                  >
-                    <span v-if="item.isRoot" class="text-[10px] bg-emerald-100 text-emerald-800 px-1 rounded">根</span>
-                    <span class="truncate">{{ item.text || '未命名主题' }}</span>
-                  </button>
-
-                  <!-- Sibling Dropdown Trigger (for switching among peer nodes) -->
-                  <button
-                    v-if="item.siblings && item.siblings.length > 0"
-                    @click.stop="toggleBreadcrumbDropdown(item.id, $event)"
-                    :class="[
-                      'breadcrumb-dropdown-trigger px-1 py-0.5 rounded-r text-xs transition-colors cursor-pointer border-l flex items-center justify-center',
-                      idx === breadcrumbTrail.length - 1
-                        ? 'bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100'
-                        : 'text-gray-400 hover:text-gray-700 hover:bg-gray-100 border-gray-200'
-                    ]"
-                    :title="`展开同级分支 (共 ${item.siblings.length} 个同级节点)`"
-                  >
-                    <ChevronDown
-                      class="w-3 h-3 transition-transform"
-                      :class="activeBreadcrumbDropdown === item.id ? 'rotate-180 text-emerald-600' : ''"
-                    />
-                  </button>
-                </div>
-              </div>
-            </template>
-
-            <template v-else>
-              <span class="text-xs text-gray-400 italic">点击画布节点查看层级路径</span>
-            </template>
-          </div>
-
-          <!-- Divider before Zoom Controls -->
-          <div class="h-4 w-px bg-gray-200 shrink-0"></div>
-
-          <!-- Zoom Controls (放在底部面包屑导航右侧) -->
-          <div class="flex items-center gap-0.5 shrink-0 bg-gray-50 hover:bg-gray-100/80 rounded-md px-1 py-0.5 border border-gray-200/80 transition-colors">
-            <button
-              @click="zoomOut"
-              class="p-1 rounded hover:bg-white text-gray-500 hover:text-emerald-700 transition-colors cursor-pointer shadow-2xs"
-              title="缩小画布 (Ctrl + -)"
-            >
-              <ZoomOut class="w-3.5 h-3.5" />
-            </button>
-            <button
-              @click="centerView"
-              class="px-1.5 py-0.5 text-[11px] font-mono font-semibold text-gray-700 hover:text-emerald-700 cursor-pointer min-w-10 text-center"
-              title="点击重置缩放/居中"
-            >
-              {{ zoomPercent }}%
-            </button>
-            <button
-              @click="zoomIn"
-              class="p-1 rounded hover:bg-white text-gray-500 hover:text-emerald-700 transition-colors cursor-pointer shadow-2xs"
-              title="放大画布 (Ctrl + +)"
-            >
-              <ZoomIn class="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
-
-        <!-- Sync & Status -->
-        <div class="flex items-center gap-3 shrink-0 text-gray-400 text-[11px]">
-          <span v-if="selectedNodeText" class="text-gray-500 truncate max-w-36 sm:max-w-48 hidden md:inline">
-            选中: <strong class="text-gray-800">{{ selectedNodeText }}</strong>
-          </span>
-          <span class="flex items-center gap-1 text-emerald-600 font-medium">
-            <Check class="w-3 h-3" /> {{ saveStatus }}
-          </span>
-        </div>
-      </div>
-
     <!-- Mind Map Search & Tree Navigation Window (搜索导航窗口) -->
     <div
       v-if="isSearchNavOpen"
       ref="searchNavContainerRef"
-      class="absolute top-24 right-4 z-50 w-96 max-h-[calc(100vh-140px)] flex flex-col bg-white/95 backdrop-blur-md rounded-xl shadow-2xl border border-gray-200/90 overflow-hidden select-none animate-in fade-in zoom-in-95 duration-150"
+      class="absolute top-12 right-4 z-50 w-96 max-h-[calc(100vh-80px)] flex flex-col bg-white/95 backdrop-blur-md rounded-xl shadow-2xl border border-gray-200/90 overflow-hidden select-none animate-in fade-in zoom-in-95 duration-150"
     >
       <!-- Header -->
       <div class="px-3.5 py-2.5 bg-gray-50/90 border-b border-gray-100 flex items-center justify-between">
