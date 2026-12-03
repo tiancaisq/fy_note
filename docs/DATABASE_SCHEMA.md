@@ -1,129 +1,188 @@
-# 枫叶云笔记 - 服务端数据库设计文档 (Database Schema)
+# 服务端数据库结构设计文档 (Database Schema v4.0)
 
-本文档详细说明了枫叶云笔记（Fengye Cloud Notes）服务端关系型数据库（MySQL / MariaDB / PostgreSQL）的表结构设计与字段定义。
+本设计采用 **8 张规范化关系型数据表**，同时提供 **Node.js SQLite**（`server/database.ts`，自动初始化）与 **MySQL / MariaDB**（`docs/init.sql`）两套完全一致的表结构定义。
 
 ---
 
-## 1. 数据库架构设计概览 (Overview)
+## 1. 设计原则
 
-- **字符集**: `utf8mb4`
-- **排序规则**: `utf8mb4_unicode_ci`
-- **存储引擎**: `InnoDB`
-- **主键策略**: 字符串 ID (`VARCHAR(64)`)，保持与客户端 UUID / 前缀 ID 绝对一致，便于离线创建与去中心化生成。
+1. **元数据与大体积正文严格分离**：`notes` 表严禁存放 `content` 字段，保证目录切换、列表渲染、时间线、标星与回收站查询仅扫描轻量记录；正文单独存放在 `note_contents` 表中，与 `notes` 呈 `1:1` 主外键级联关系。
+2. **可检索纯文本冗余列**：`note_contents.plain_text` 由服务端在写入正文时自动提取（兼容 Markdown、KityMinder JSON、Draw.io XML），避免在 SQL 中对原始 JSON/XML 标签做低效或误匹配的模糊搜索。
+3. **规范化标签管理**：通过 `tags` 与 `note_tags` 实现标准多对多关联，支持按标签高效过滤、统计与去重，替代旧版 JSON 字符串字段。
+4. **多用户数据隔离预留**：所有顶层业务表均包含 `user_id`（默认 `'default_user'`）及对应联合索引，支持通过请求头 `X-User-Id` 直接扩展为多租户服务。
+5. **级联一致性**：`note_contents` 与 `note_tags` 均设置 `ON DELETE CASCADE` 外键，彻底删除笔记时自动清理正文与标签关联，无孤儿数据。
 
-### 实体关系 (ER Diagram Concept)
+---
+
+## 2. 实体关系图 (ER 概览)
+
+```text
+folders (1) ────────< (N) notes (1) ──────── (1) note_contents
+  ▲                         │
+  └─ parent_id (自关联)     └────< note_tags >──── tags
+
+bookmark_categories (1) ────< (N) bookmarks
+  ▲
+  └─ parent_id (自关联)
+
+user_settings (按 user_id + setting_key 联合主键独立存储)
 ```
-+------------------+         +------------------+
-|     folders      | 1     N |      notes       |
-|------------------|---------|------------------|
-| id (PK)          |         | id (PK)          |
-| user_id          |         | folder_id (FK)   |
-| parent_id (self) |         | user_id          |
-| name             |         | title            |
-| order_num        |         | content          |
-| is_collapsed     |         | format / type    |
-| updated_at       |         | is_starred       |
-+------------------+         | is_favorite      |
-                             | is_deleted       |
-                             | updated_at       |
-                             +------------------+
-```
 
 ---
 
-## 2. 数据表详细定义
+## 3. 数据表详细设计
 
-### 2.1 文件夹表 (`folders`)
+### 3.1 `folders` —— 文件夹目录树表
 
-用于存储多层级嵌套文件夹目录树结构。
+支持无限层级嵌套、同级排序、折叠状态记忆及「常用目录」置顶排序。
 
-| 字段名 | 类型 | 是否为空 | 默认值 | 说明 |
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `id` | `VARCHAR(64)` | NOT NULL | 无 | 文件夹唯一标识 (主键，如 `folder-concurrency`) |
-| `user_id` | `VARCHAR(64)` | NOT NULL | `'default_user'` | 所属用户账号 ID / 租户标识 |
-| `parent_id` | `VARCHAR(64)` | NULL | `NULL` | 父文件夹 ID (顶级为 NULL) |
-| `name` | `VARCHAR(128)` | NOT NULL | `''` | 文件夹名称 |
-| `order_num` | `INT` | NOT NULL | `0` | 同级同组自定义排序权重 (越小越靠前) |
-| `is_collapsed` | `TINYINT(1)` | NOT NULL | `0` | 是否在侧边栏折叠 (0: 展开, 1: 折叠) |
-| `color` | `VARCHAR(32)` | NULL | `NULL` | 文件夹自定义标识色 (HEX，如 `#3b82f6`) |
-| `created_at` | `VARCHAR(32)` | NOT NULL | `''` | 创建时间 (格式 `YYYY-MM-DD HH:mm:ss`) |
-| `updated_at` | `VARCHAR(32)` | NOT NULL | `''` | 最后修改时间 (用于冲突检测与增量同步) |
-| `is_deleted` | `TINYINT(1)` | NOT NULL | `0` | 软删除标记 (0: 正常, 1: 已删除) |
+| `id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY` | 文件夹唯一 ID |
+| `user_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT 'default_user'` | 所属用户标识 |
+| `parent_id` | `VARCHAR(64)` | `TEXT` | `DEFAULT NULL` | 父级文件夹 ID，根目录为 `NULL` |
+| `name` | `VARCHAR(128)` | `TEXT` | `NOT NULL DEFAULT ''` | 文件夹名称 |
+| `order_num` | `INT` | `INTEGER` | `NOT NULL DEFAULT 0` | 同级目录排序权重（升序） |
+| `is_collapsed` | `TINYINT(1)` | `INTEGER` | `NOT NULL DEFAULT 0` | 折叠状态：`0` 展开，`1` 折叠 |
+| `color` | `VARCHAR(32)` | `TEXT` | `DEFAULT NULL` | 文件夹标识色（如 `#3b82f6`） |
+| `is_frequent` | `TINYINT(1)` | `INTEGER` | `NOT NULL DEFAULT 0` | 是否固定至「常用目录」：`0` 否，`1` 是 |
+| `frequent_order` | `INT` | `INTEGER` | `NOT NULL DEFAULT 0` | 常用目录排序序号（升序） |
+| `created_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 创建时间 (`YYYY-MM-DD HH:mm:ss`) |
+| `updated_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 最后更新时间 |
+| `updated_at_ms` | `BIGINT` | `INTEGER` | `NOT NULL DEFAULT 0` | 更新毫秒时间戳 |
 
-**索引设计**:
-- 主键索引: `PRIMARY KEY (id)`
-- 联合索引: `KEY idx_user_parent (user_id, parent_id, order_num)`
-- 时间索引: `KEY idx_user_updated (user_id, updated_at)`
+- **索引**：
+  - `idx_folders_user_parent_order (user_id, parent_id, order_num)`
+  - `idx_folders_user_frequent (user_id, is_frequent, frequent_order)`
 
 ---
 
-### 2.2 笔记表 (`notes`)
+### 3.2 `notes` —— 笔记轻量元数据主表（不含正文）
 
-用于存储所有 Markdown 笔记、代码片段及思维导图（XMind 格式 JSON）文档。
+用于工作区初始化、目录列表、标星列表、回收站、时间线等所有列表类高频查询。
 
-| 字段名 | 类型 | 是否为空 | 默认值 | 说明 |
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `id` | `VARCHAR(64)` | NOT NULL | 无 | 笔记唯一标识 (主键，如 `note-1711200000abc`) |
-| `user_id` | `VARCHAR(64)` | NOT NULL | `'default_user'` | 所属用户账号 ID |
-| `folder_id` | `VARCHAR(64)` | NOT NULL | `''` | 所属文件夹 ID |
-| `title` | `VARCHAR(255)` | NOT NULL | `'未命名笔记'` | 笔记标题 |
-| `content` | `MEDIUMTEXT` | NOT NULL | `''` | 笔记内容 (Markdown 源码或思维导图 JSON) |
-| `format` | `VARCHAR(32)` | NOT NULL | `'markdown'` | 格式类型 (`markdown` / `mindmap`) |
-| `type` | `VARCHAR(32)` | NOT NULL | `'markdown'` | 笔记类型 (`markdown` / `mindmap`) |
-| `tags` | `TEXT` | NULL | `NULL` | 标签列表 (以 JSON 数组形式存储，如 `["MySQL","架构"]`) |
-| `is_starred` | `TINYINT(1)` | NOT NULL | `0` | 是否星标特别关注 (0: 否, 1: 是) |
-| `is_favorite` | `TINYINT(1)` | NOT NULL | `0` | 是否收藏 (0: 否, 1: 是) |
-| `is_shared` | `TINYINT(1)` | NOT NULL | `0` | 是否已生成分享 (0: 否, 1: 是) |
-| `is_deleted` | `TINYINT(1)` | NOT NULL | `0` | 是否在回收站 (0: 正常, 1: 回收站) |
-| `created_at` | `VARCHAR(32)` | NOT NULL | `''` | 创建时间字符串 |
-| `updated_at` | `VARCHAR(32)` | NOT NULL | `''` | 更新时间字符串 (同步仲裁依据) |
+| `id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY` | 笔记唯一 ID |
+| `user_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT 'default_user'` | 所属用户标识 |
+| `folder_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT ''` | 所属文件夹 ID |
+| `title` | `VARCHAR(255)` | `TEXT` | `NOT NULL DEFAULT '未命名笔记'` | 笔记标题 |
+| `summary` | `VARCHAR(512)` | `TEXT` | `NOT NULL DEFAULT ''` | 服务端自动提取的摘要（≤180 字） |
+| `format` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT 'markdown'` | 文档格式：`markdown` / `mindmap` / `drawio` / `text` |
+| `word_count` | `INT` | `INTEGER` | `NOT NULL DEFAULT 0` | 服务端统计的中英文字数 |
+| `content_size` | `INT` | `INTEGER` | `NOT NULL DEFAULT 0` | 正文 UTF-8 原始字节大小 |
+| `is_starred` | `TINYINT(1)` | `INTEGER` | `NOT NULL DEFAULT 0` | 是否标星：`0` 否，`1` 是 |
+| `is_deleted` | `TINYINT(1)` | `INTEGER` | `NOT NULL DEFAULT 0` | 回收站软删除标记：`0` 正常，`1` 已删除 |
+| `deleted_at` | `VARCHAR(32)` | `TEXT` | `DEFAULT NULL` | 移入回收站时间 |
+| `created_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 创建时间 |
+| `updated_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 最后更新时间 |
+| `updated_at_ms` | `BIGINT` | `INTEGER` | `NOT NULL DEFAULT 0` | 更新毫秒时间戳 |
 
-**索引设计**:
-- 主键索引: `PRIMARY KEY (id)`
-- 联合索引: `KEY idx_user_folder (user_id, folder_id, is_deleted)`
-- 状态索引: `KEY idx_user_status (user_id, is_starred, is_favorite, is_deleted)`
-- 时间索引: `KEY idx_user_updated (user_id, updated_at)`
+- **索引**：
+  - `idx_notes_user_folder_deleted (user_id, folder_id, is_deleted)`
+  - `idx_notes_user_starred (user_id, is_starred, is_deleted)`
+  - `idx_notes_user_format (user_id, format, is_deleted)`
+  - `idx_notes_user_updated (user_id, updated_at)`
+  - `idx_notes_user_created (user_id, created_at)`
 
 ---
 
-### 2.3 用户个人设置与常用目录配置表 (`user_settings`)
+### 3.3 `note_contents` —— 笔记正文独立存储表
 
-用于存储当前用户自定义偏好与常用目录固定列表 (`frequent_folder_ids`)。
+与 `notes` 表呈 `1:1` 关系，仅在打开单篇笔记、保存正文、复制笔记、全文搜索或全量导出时访问。
 
-| 字段名 | 类型 | 是否为空 | 默认值 | 说明 |
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `user_id` | `VARCHAR(64)` | NOT NULL | `'default_user'` | 所属用户账号 ID (联合主键) |
-| `setting_key` | `VARCHAR(64)` | NOT NULL | `''` | 配置键名 (联合主键，如 `frequent_folder_ids`) |
-| `setting_value` | `MEDIUMTEXT` | NULL | `NULL` | 配置值 (JSON 字符串，如 `["folder-1","folder-2"]`，保存有序常用目录) |
-| `updated_at` | `VARCHAR(32)` | NOT NULL | `''` | 最后更新时间字符串 |
-
-**索引设计**:
-- 联合主键: `PRIMARY KEY (user_id, setting_key)`
-- 时间索引: `KEY idx_user_updated (user_id, updated_at)`
+| `note_id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY`, FK -> `notes(id) ON DELETE CASCADE` | 关联笔记 ID |
+| `content` | `LONGTEXT` | `TEXT` | `NOT NULL DEFAULT ''` | Markdown 原文 / KityMinder JSON / Draw.io XML |
+| `plain_text` | `LONGTEXT` | `TEXT` | `NOT NULL DEFAULT ''` | 服务端提取的可检索纯文本 |
+| `preview_svg` | `MEDIUMTEXT` | `TEXT` | `DEFAULT NULL` | 可选缩略图 SVG |
+| `content_hash` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT ''` | 正文内容 SHA-256 校验哈希 |
+| `version` | `INT` | `INTEGER` | `NOT NULL DEFAULT 1` | 正文修改递增版本号 |
+| `updated_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 正文最后更新时间 |
 
 ---
 
-### 2.4 同步审计日志表 (`sync_logs`)
+### 3.4 `tags` —— 笔记标签字典表
 
-记录每一次客户端同步行为、变更数量与客户端信息，用于运维回溯与审计。
-
-| 字段名 | 类型 | 是否为空 | 默认值 | 说明 |
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
 | :--- | :--- | :--- | :--- | :--- |
-| `id` | `BIGINT AUTO_INCREMENT` | NOT NULL | 自增 | 自增日志 ID |
-| `user_id` | `VARCHAR(64)` | NOT NULL | `'default_user'` | 同步操作账号 |
-| `sync_mode` | `VARCHAR(32)` | NOT NULL | `'merge'` | 同步模式 (`merge` / `push_all` / `pull_all`) |
-| `notes_count` | `INT` | NOT NULL | `0` | 同步前本地发送的笔记数 |
-| `folders_count` | `INT` | NOT NULL | `0` | 同步前本地发送的文件夹数 |
-| `client_ip` | `VARCHAR(45)` | NULL | `NULL` | 客户端来源 IP |
-| `user_agent` | `VARCHAR(255)` | NULL | `NULL` | 客户端设备 User-Agent |
-| `created_at` | `DATETIME` | NOT NULL | `CURRENT_TIMESTAMP` | 记录生成时间 |
+| `id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY` | 标签唯一 ID |
+| `user_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT 'default_user'` | 所属用户标识 |
+| `name` | `VARCHAR(64)` | `TEXT` | `NOT NULL` | 标签名称 |
+| `created_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 创建时间 |
+
+- **唯一约束**：`uk_tags_user_name (user_id, name)`
 
 ---
 
-## 3. 冲突仲裁与时间戳机制 (Conflict Resolution)
+### 3.5 `note_tags` —— 笔记-标签多对多关联表
 
-1. **LWW (Last-Write-Wins, 最后写入胜出)**:
-   - 客户端与服务端每项数据均维护 `updatedAt` 时间。
-   - 当执行 `merge` 操作时：如果客户端版本的 `updatedAt` 比服务端记录的时间更新，则覆盖服务端；反之若服务端的时间更新，则由服务端将最新版本回传给客户端，客户端写入本地。
-2. **离线操作支持**:
-   - 用户在离线状态下生成的新笔记具有本地时间戳；连接网络后执行同步，系统自动将其作为新增记录推送到数据库中。
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `note_id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY (note_id, tag_id)`, FK -> `notes(id) ON DELETE CASCADE` | 笔记 ID |
+| `tag_id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY (note_id, tag_id)`, FK -> `tags(id) ON DELETE CASCADE` | 标签 ID |
+
+- **索引**：`idx_note_tags_tag (tag_id, note_id)`
+
+---
+
+### 3.6 `bookmark_categories` —— 网站书签树形目录表
+
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY` | 书签目录唯一 ID |
+| `user_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT 'default_user'` | 所属用户标识 |
+| `parent_id` | `VARCHAR(64)` | `TEXT` | `DEFAULT NULL` | 父级书签目录 ID，顶级为 `NULL` |
+| `name` | `VARCHAR(128)` | `TEXT` | `NOT NULL DEFAULT ''` | 目录名称 |
+| `order_num` | `INT` | `INTEGER` | `NOT NULL DEFAULT 0` | 同级排序权重 |
+| `is_collapsed` | `TINYINT(1)` | `INTEGER` | `NOT NULL DEFAULT 0` | 折叠状态：`0` 展开，`1` 折叠 |
+| `color` | `VARCHAR(32)` | `TEXT` | `DEFAULT NULL` | 目录标识色 |
+| `created_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 创建时间 |
+| `updated_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 最后更新时间 |
+| `updated_at_ms` | `BIGINT` | `INTEGER` | `NOT NULL DEFAULT 0` | 更新毫秒时间戳 |
+
+- **索引**：`idx_bcat_user_parent_order (user_id, parent_id, order_num)`
+
+---
+
+### 3.7 `bookmarks` —— 网站书签表
+
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY` | 书签唯一 ID |
+| `user_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT 'default_user'` | 所属用户标识 |
+| `category_id` | `VARCHAR(64)` | `TEXT` | `NOT NULL DEFAULT ''` | 所属书签目录 ID，空字符串表示根目录 |
+| `title` | `VARCHAR(255)` | `TEXT` | `NOT NULL DEFAULT ''` | 网站标题 |
+| `url` | `TEXT` | `TEXT` | `NOT NULL DEFAULT ''` | 书签链接（仅允许 `http://` / `https://`） |
+| `description` | `TEXT` | `TEXT` | `DEFAULT ''` | 备注说明 |
+| `is_pinned` | `TINYINT(1)` | `INTEGER` | `NOT NULL DEFAULT 0` | 是否置顶：`0` 否，`1` 是 |
+| `order_num` | `INT` | `INTEGER` | `NOT NULL DEFAULT 0` | 自定义排序序号（升序） |
+| `icon_url` | `TEXT` | `TEXT` | `DEFAULT NULL` | 站点图标 URL |
+| `created_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 创建时间 |
+| `updated_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 最后更新时间 |
+| `updated_at_ms` | `BIGINT` | `INTEGER` | `NOT NULL DEFAULT 0` | 更新毫秒时间戳 |
+
+- **索引**：
+  - `idx_bm_user_category (user_id, category_id)`
+  - `idx_bm_user_pinned_order (user_id, is_pinned, order_num, updated_at)`
+
+---
+
+### 3.8 `user_settings` —— 用户服务端偏好配置表
+
+用于持久化 UI 偏好（替代原先的 `localStorage`），例如左侧导航栏折叠状态 `sidebar_collapsed`、书签排序模式 `bookmark_sort_mode` 等。
+
+| 字段名 | MySQL 类型 | SQLite 类型 | 约束 / 默认值 | 说明 |
+| :--- | :--- | :--- | :--- | :--- |
+| `user_id` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY (user_id, setting_key)` | 用户标识 |
+| `setting_key` | `VARCHAR(64)` | `TEXT` | `PRIMARY KEY (user_id, setting_key)` | 配置键名 |
+| `setting_value` | `TEXT` | `TEXT` | `DEFAULT NULL` | 配置值 |
+| `updated_at` | `VARCHAR(32)` | `TEXT` | `NOT NULL DEFAULT ''` | 最后更新时间 |
+
+---
+
+## 4. 初始化与运维
+
+- **Node SQLite 模式**：首次启动 `npm run dev` 或 `npm start` 时，`server/database.ts` 会自动开启 WAL 模式与外键约束、创建上述 8 张表及全部索引，并在空库时写入默认演示数据；数据库路径默认位于 `./data/fengye_notes.db`（可通过环境变量 `DB_PATH` 自定义）。
+- **MySQL / MariaDB 模式**：直接导入 [docs/init.sql](./init.sql) 即可一键建库建表并导入初始演示数据。
