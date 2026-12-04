@@ -2,7 +2,6 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   Plus,
-  FileDown,
   Folder as FolderIcon,
   FolderOpen,
   ChevronDown,
@@ -22,9 +21,6 @@ import {
 import { Folder, ViewType } from '../types';
 import { compareFolders } from '../utils/folderSort';
 import FolderTreeItem from './FolderTreeItem.vue';
-import FileFormatIcon from './icons/FileFormatIcon.vue';
-import MindmapIcon from './icons/MindmapIcon.vue';
-import DrawioIcon from './icons/DrawioIcon.vue';
 
 const props = defineProps<{
   folders: Folder[];
@@ -44,10 +40,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'selectFolder', folderId: string): void;
   (e: 'selectView', view: ViewType): void;
-  (e: 'createNewNote'): void;
-  (e: 'createNewMindMap'): void;
-  (e: 'createNewDrawio'): void;
-  (e: 'openImport'): void;
   (e: 'openNewFolder', parentFolder?: Folder): void;
   (e: 'renameFolder', folder: Folder): void;
   (e: 'deleteFolder', folderId: string): void;
@@ -63,9 +55,7 @@ const emit = defineEmits<{
 
 const isMyNotesExpanded = ref(true);
 const isFrequentFoldersExpanded = ref(true);
-const isNewDropdownOpen = ref(false);
 const isAddFrequentMenuOpen = ref(false);
-const newDropdownContainerRef = ref<HTMLElement | null>(null);
 const addFrequentMenuRef = ref<HTMLElement | null>(null);
 const draggedOverFolderId = ref<string | null>(null);
 const draggedDropPosition = ref<'inside' | 'before' | 'after' | null>(null);
@@ -81,26 +71,10 @@ watch(
   () => props.collapsed,
   (isCollapsed) => {
     if (isCollapsed) {
-      isNewDropdownOpen.value = false;
       isAddFrequentMenuOpen.value = false;
     }
   }
 );
-
-function handleNewNoteClick() {
-  isNewDropdownOpen.value = false;
-  emit('createNewNote');
-}
-
-function handleNewMindMapClick() {
-  isNewDropdownOpen.value = false;
-  emit('createNewMindMap');
-}
-
-function handleNewDrawioClick() {
-  isNewDropdownOpen.value = false;
-  emit('createNewDrawio');
-}
 
 // Root folders (no parent)
 const rootFolders = computed(() => {
@@ -384,9 +358,6 @@ function handleRootDrop(e: DragEvent) {
   }
 }
 function handleWindowClick(e: MouseEvent) {
-  if (newDropdownContainerRef.value && !newDropdownContainerRef.value.contains(e.target as Node)) {
-    isNewDropdownOpen.value = false;
-  }
   if (addFrequentMenuRef.value && !addFrequentMenuRef.value.contains(e.target as Node)) {
     isAddFrequentMenuOpen.value = false;
   }
@@ -394,7 +365,6 @@ function handleWindowClick(e: MouseEvent) {
 
 function handleWindowKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
-    if (isNewDropdownOpen.value) isNewDropdownOpen.value = false;
     if (isAddFrequentMenuOpen.value) isAddFrequentMenuOpen.value = false;
   }
 }
@@ -422,94 +392,6 @@ onUnmounted(() => {
     >
       <div class="w-[232px] h-full flex flex-col shrink-0">
         <div class="flex-1 min-h-0 flex flex-col px-3 pt-3 pb-2 space-y-3">
-      <!-- Top Action Buttons (Matches screenshot with split/dropdown selection) -->
-      <div id="sidebar-top-actions" class="space-y-2 shrink-0">
-        <!-- "+ 新建" Button with Dropdown selection for Note vs Mindmap -->
-        <div ref="newDropdownContainerRef" class="relative">
-          <div class="flex items-stretch w-full rounded-md shadow-sm overflow-hidden">
-            <!-- Main Click Area -->
-            <button
-              id="btn-create-note-main"
-              @click="isNewDropdownOpen = !isNewDropdownOpen"
-              class="flex-1 h-9 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-xs flex items-center justify-between px-2.5 transition-colors cursor-pointer group"
-              title="点击选择新建笔记、思维导图或 Draw.io 图表"
-            >
-              <div class="flex items-center gap-1 mx-auto">
-                <Plus class="w-3.5 h-3.5 stroke-[2.5]" />
-                <span>新建</span>
-              </div>
-              <ChevronDown
-                class="w-3 h-3 text-blue-200 transition-transform"
-                :class="isNewDropdownOpen ? 'rotate-180' : ''"
-              />
-            </button>
-          </div>
-
-          <!-- New Option Dropdown Popup -->
-          <div
-            v-if="isNewDropdownOpen"
-            id="sidebar-new-dropdown-menu"
-            class="absolute left-0 top-10 w-full bg-white rounded-xl shadow-2xl border border-gray-100 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 space-y-0.5"
-          >
-            <!-- Option 1: 新建 Markdown 笔记 -->
-            <button
-              id="btn-new-markdown-note"
-              @click="handleNewNoteClick"
-              class="w-full px-3 py-2 text-left hover:bg-orange-50/60 flex items-center gap-2.5 transition-colors cursor-pointer group"
-            >
-              <!-- Orange Markdown Document Badge -->
-              <FileFormatIcon format="markdown" size="xs" />
-              <div class="flex-1 truncate">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-gray-800 group-hover:text-orange-600">新建笔记</span>
-                </div>
-                <p class="text-[11px] text-gray-400 line-clamp-1">Markdown 富文本与代码笔记</p>
-              </div>
-            </button>
-
-            <!-- Option 2: 新建思维导图 (Mind Map) with emerald green icon -->
-            <button
-              id="btn-new-mindmap-note"
-              @click="handleNewMindMapClick"
-              class="w-full px-3 py-2 text-left hover:bg-emerald-50/60 flex items-center gap-2.5 transition-colors cursor-pointer group border-t border-gray-50"
-            >
-              <!-- Emerald Green Mindmap Document Badge -->
-              <MindmapIcon size="xs" />
-              <div class="flex-1 truncate">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-gray-800 group-hover:text-emerald-600">新建思维导图</span>
-                </div>
-                <p class="text-[11px] text-gray-400 line-clamp-1">结构化发散、组织架构与鱼骨图</p>
-              </div>
-            </button>
-
-            <!-- Option 3: 新建 Draw.io 图表 (Diagrams / Flowcharts) with amber orange icon -->
-            <button
-              id="btn-new-drawio-note"
-              @click="handleNewDrawioClick"
-              class="w-full px-3 py-2 text-left hover:bg-amber-50/60 flex items-center gap-2.5 transition-colors cursor-pointer group border-t border-gray-50"
-            >
-              <!-- Draw.io Document Badge -->
-              <DrawioIcon size="xs" />
-              <div class="flex-1 truncate">
-                <div class="flex items-center justify-between">
-                  <span class="font-bold text-gray-800 group-hover:text-amber-700">新建 Draw.io 图表</span>
-                </div>
-                <p class="text-[11px] text-gray-400 line-clamp-1">流程图、架构图、ER图、网络拓扑与UML</p>
-              </div>
-            </button>
-          </div>
-        </div>
-
-        <button
-          id="btn-import-file"
-          @click="emit('openImport')"
-          class="w-full h-9 bg-blue-50 hover:bg-blue-100/80 active:bg-blue-100 text-blue-600 rounded-md font-medium text-xs flex items-center justify-center gap-1.5 border border-blue-100/60 transition-colors cursor-pointer"
-        >
-          <FileDown class="w-3.5 h-3.5 text-blue-600" />
-          <span>导入</span>
-        </button>
-      </div>
 
       <!-- 常用目录 (Frequent Folders Section) - Sits at the same level as 我的笔记 -->
       <div
@@ -590,7 +472,7 @@ onUnmounted(() => {
 
         <!-- Frequent Folders List (Flattened as Level 1 Items with Drag & Drop Sorting) -->
         <div
-          v-show="isFrequentFoldersExpanded"
+          v-show="isFrequentFoldersExpanded && frequentFolders && frequentFolders.length > 0"
           class="mt-1 space-y-1 max-h-44 overflow-y-auto pr-0.5"
           @dragover="handleFrequentDragOver"
           @dragleave="handleFrequentDragLeave"
@@ -676,19 +558,6 @@ onUnmounted(() => {
             >
               <div class="w-2 h-2 rounded-full bg-amber-600 -ml-1 border-2 border-white shadow-xs"></div>
             </div>
-          </div>
-
-          <!-- Empty state when no frequent folders -->
-          <div
-            v-if="!frequentFolders || frequentFolders.length === 0"
-            class="px-2.5 py-2 text-center text-xs text-gray-400 bg-gray-50/60 rounded-md border border-dashed border-gray-200 mt-1"
-          >
-            <span>暂无常用目录，点击 </span>
-            <button
-              @click.stop="isAddFrequentMenuOpen = true"
-              class="text-amber-600 hover:underline font-medium cursor-pointer"
-            >+ 添加</button>
-            <span> 或右键文件夹设置</span>
           </div>
         </div>
       </div>

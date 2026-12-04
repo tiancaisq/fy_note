@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
 import {
   Plus,
+  FileDown,
   ArrowUpDown,
   Filter,
   MoreHorizontal,
@@ -38,6 +39,7 @@ const emit = defineEmits<{
   (e: 'createNewNote'): void;
   (e: 'createNewMindMap'): void;
   (e: 'createNewDrawio'): void;
+  (e: 'openImport'): void;
   (e: 'breadcrumbClick', item: BreadcrumbItem): void;
   (e: 'toggleStar', noteId: string): void;
   (e: 'moveToTrash', noteId: string): void;
@@ -61,6 +63,7 @@ const emit = defineEmits<{
 }>();
 
 const activeDropdownNoteId = ref<string | null>(null);
+const isNewDropdownOpen = ref(false);
 const isSortMenuOpen = ref(false);
 const isFilterMenuOpen = ref(false);
 
@@ -78,8 +81,24 @@ const contextMenu = ref<{
 });
 
 const contextMenuRef = ref<HTMLElement | null>(null);
+const newDropdownRef = ref<HTMLElement | null>(null);
 const sortMenuRef = ref<HTMLElement | null>(null);
 const filterMenuRef = ref<HTMLElement | null>(null);
+
+function handleNewNoteClick() {
+  isNewDropdownOpen.value = false;
+  emit('createNewNote');
+}
+
+function handleNewMindMapClick() {
+  isNewDropdownOpen.value = false;
+  emit('createNewMindMap');
+}
+
+function handleNewDrawioClick() {
+  isNewDropdownOpen.value = false;
+  emit('createNewDrawio');
+}
 
 // Multi-Selection State
 const selectedNoteIds = ref<string[]>([]);
@@ -160,6 +179,7 @@ function isNoteSelected(noteId: string): boolean {
 
 function toggleRowMenu(e: MouseEvent, noteId: string) {
   e.stopPropagation();
+  isNewDropdownOpen.value = false;
   isSortMenuOpen.value = false;
   isFilterMenuOpen.value = false;
   activeDropdownNoteId.value = activeDropdownNoteId.value === noteId ? null : noteId;
@@ -240,6 +260,7 @@ function handleRowContextMenu(note: Note, e: MouseEvent) {
 
   // Close other popovers
   activeDropdownNoteId.value = null;
+  isNewDropdownOpen.value = false;
   isSortMenuOpen.value = false;
   isFilterMenuOpen.value = false;
 
@@ -288,6 +309,11 @@ function handleDocumentClick(e: MouseEvent) {
     }
   }
 
+  // Auto close new dropdown menu
+  if (isNewDropdownOpen.value && newDropdownRef.value && !newDropdownRef.value.contains(target)) {
+    isNewDropdownOpen.value = false;
+  }
+
   // Auto close sort menu
   if (isSortMenuOpen.value && sortMenuRef.value && !sortMenuRef.value.contains(target)) {
     isSortMenuOpen.value = false;
@@ -309,6 +335,7 @@ function handleDocumentKeyDown(e: KeyboardEvent) {
     } else if (selectedNoteIds.value.length > 0) {
       clearSelection();
     }
+    isNewDropdownOpen.value = false;
     isSortMenuOpen.value = false;
     isFilterMenuOpen.value = false;
   }
@@ -360,8 +387,8 @@ onUnmounted(() => {
         <span class="text-xs font-normal text-gray-400 ml-2 shrink-0">({{ notes.length }} 篇)</span>
       </div>
 
-      <!-- Right Action Tools: ⇅ Sort, Filter -->
-      <div id="notes-header-tools" class="flex items-center gap-3 relative shrink-0">
+      <!-- Right Action Tools: New, Import, ⇅ Sort, Filter -->
+      <div id="notes-header-tools" class="flex items-center gap-2 relative shrink-0">
         <!-- Empty Trash Button (when in trash view) -->
         <button
           v-if="currentView === 'trash' && notes.length > 0"
@@ -372,11 +399,85 @@ onUnmounted(() => {
           <span>清空回收站</span>
         </button>
 
+        <!-- "+ 新建" Button with Dropdown (left of Sort button) -->
+        <div ref="newDropdownRef" class="relative">
+          <button
+            id="btn-create-note-main"
+            @click="isNewDropdownOpen = !isNewDropdownOpen; isSortMenuOpen = false; isFilterMenuOpen = false; activeDropdownNoteId = null;"
+            class="h-7 px-2.5 bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white font-medium text-xs rounded-md shadow-xs flex items-center gap-1 transition-colors cursor-pointer"
+            title="点击选择新建笔记、思维导图或 Draw.io 图表"
+          >
+            <Plus class="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>新建</span>
+            <ChevronDown
+              class="w-3 h-3 text-blue-200 transition-transform"
+              :class="isNewDropdownOpen ? 'rotate-180' : ''"
+            />
+          </button>
+
+          <!-- New Option Dropdown Popup -->
+          <div
+            v-if="isNewDropdownOpen"
+            id="toolbar-new-dropdown-menu"
+            class="absolute right-0 mt-1.5 w-56 bg-white rounded-xl shadow-2xl border border-gray-100 py-1.5 z-50 text-xs animate-in fade-in zoom-in-95 duration-100 space-y-0.5"
+            @click.stop
+          >
+            <button
+              id="btn-new-markdown-note"
+              @click="handleNewNoteClick"
+              class="w-full px-3 py-2 text-left hover:bg-orange-50/60 flex items-center gap-2.5 transition-colors cursor-pointer group"
+            >
+              <FileFormatIcon format="markdown" size="xs" />
+              <div class="flex-1 truncate">
+                <div class="font-bold text-gray-800 group-hover:text-orange-600">新建笔记</div>
+                <p class="text-[11px] text-gray-400 line-clamp-1">Markdown 富文本与代码笔记</p>
+              </div>
+            </button>
+
+            <button
+              id="btn-new-mindmap-note"
+              @click="handleNewMindMapClick"
+              class="w-full px-3 py-2 text-left hover:bg-emerald-50/60 flex items-center gap-2.5 transition-colors cursor-pointer group border-t border-gray-50"
+            >
+              <MindmapIcon size="xs" />
+              <div class="flex-1 truncate">
+                <div class="font-bold text-gray-800 group-hover:text-emerald-600">新建思维导图</div>
+                <p class="text-[11px] text-gray-400 line-clamp-1">结构化发散、组织架构与鱼骨图</p>
+              </div>
+            </button>
+
+            <button
+              id="btn-new-drawio-note"
+              @click="handleNewDrawioClick"
+              class="w-full px-3 py-2 text-left hover:bg-amber-50/60 flex items-center gap-2.5 transition-colors cursor-pointer group border-t border-gray-50"
+            >
+              <DrawioIcon size="xs" />
+              <div class="flex-1 truncate">
+                <div class="font-bold text-gray-800 group-hover:text-amber-700">新建 Draw.io 图表</div>
+                <p class="text-[11px] text-gray-400 line-clamp-1">流程图、架构图、ER图、网络拓扑与UML</p>
+              </div>
+            </button>
+          </div>
+        </div>
+
+        <!-- "导入" Button (left of Sort button) -->
+        <button
+          id="btn-import-file"
+          @click="isNewDropdownOpen = false; emit('openImport')"
+          class="h-7 px-2.5 bg-blue-50 hover:bg-blue-100/80 active:bg-blue-100 text-blue-600 rounded-md font-medium text-xs flex items-center gap-1 border border-blue-100/80 transition-colors cursor-pointer"
+          title="导入本地笔记文件"
+        >
+          <FileDown class="w-3.5 h-3.5 text-blue-600" />
+          <span>导入</span>
+        </button>
+
+        <div class="h-4 w-px bg-gray-200/80 mx-0.5"></div>
+
         <!-- Sort Icon Button: ⇅ -->
         <div ref="sortMenuRef" class="relative">
           <button
             id="btn-sort-menu"
-            @click="isSortMenuOpen = !isSortMenuOpen; isFilterMenuOpen = false; activeDropdownNoteId = null;"
+            @click="isSortMenuOpen = !isSortMenuOpen; isNewDropdownOpen = false; isFilterMenuOpen = false; activeDropdownNoteId = null;"
             class="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors cursor-pointer"
             title="排序方式"
           >
@@ -425,7 +526,7 @@ onUnmounted(() => {
         <div ref="filterMenuRef" class="relative">
           <button
             id="btn-filter-menu"
-            @click="isFilterMenuOpen = !isFilterMenuOpen; isSortMenuOpen = false; activeDropdownNoteId = null;"
+            @click="isFilterMenuOpen = !isFilterMenuOpen; isNewDropdownOpen = false; isSortMenuOpen = false; activeDropdownNoteId = null;"
             class="p-1.5 text-gray-500 hover:text-gray-800 hover:bg-gray-100 rounded transition-colors cursor-pointer"
             title="筛选视图"
           >

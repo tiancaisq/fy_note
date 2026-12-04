@@ -22,28 +22,29 @@ import {
   getDefaultFaviconUrl,
   fetchTargetSiteMetadata,
 } from '../utils/bookmarkHelpers';
+import { useAuth } from './useAuth';
 import {
-  apiGetWorkspace,
-  apiGetNoteDetail,
-  apiCreateNote,
-  apiUpdateNote,
-  apiDuplicateNote,
-  apiDeleteNote,
-  apiBatchNotes,
-  apiEmptyTrash,
-  apiSearchWorkspace,
-  apiExportFullBackup,
-  apiSaveFolders,
-  apiDeleteFolder,
-  apiSaveFrequentFolders,
-  apiSaveBookmarks,
-  apiDeleteBookmark,
-  apiBatchBookmarks,
-  apiReorderBookmarks,
-  apiSaveBookmarkCategories,
-  apiDeleteBookmarkCategory,
-  apiSaveUserSetting,
-} from '../utils/serverApi';
+  storageGetWorkspace as apiGetWorkspace,
+  storageGetNoteDetail as apiGetNoteDetail,
+  storageCreateNote as apiCreateNote,
+  storageUpdateNote as apiUpdateNote,
+  storageDuplicateNote as apiDuplicateNote,
+  storageDeleteNote as apiDeleteNote,
+  storageBatchNotes as apiBatchNotes,
+  storageEmptyTrash as apiEmptyTrash,
+  storageSearchWorkspace as apiSearchWorkspace,
+  storageExportFullBackup as apiExportFullBackup,
+  storageSaveFolders as apiSaveFolders,
+  storageDeleteFolder as apiDeleteFolder,
+  storageSaveFrequentFolders as apiSaveFrequentFolders,
+  storageSaveBookmarks as apiSaveBookmarks,
+  storageDeleteBookmark as apiDeleteBookmark,
+  storageBatchBookmarks as apiBatchBookmarks,
+  storageReorderBookmarks as apiReorderBookmarks,
+  storageSaveBookmarkCategories as apiSaveBookmarkCategories,
+  storageDeleteBookmarkCategory as apiDeleteBookmarkCategory,
+  storageSaveUserSetting as apiSaveUserSetting,
+} from '../utils/workspaceStorage';
 
 function normalizeBookmarkCategoryOrders(list: BookmarkCategory[]): BookmarkCategory[] {
   const validIds = new Set(list.map((c) => c.id));
@@ -76,7 +77,9 @@ function normalizeBookmarkCategoryOrders(list: BookmarkCategory[]): BookmarkCate
 }
 
 export function useNotes() {
-  // Pure server-authoritative in-memory state (ZERO localStorage / ZERO IndexedDB)
+  const { isAuthenticated, currentUser } = useAuth();
+
+  // Dual-mode state: Server SQL DB when authenticated, browser localStorage cache when guest
   const isLoadingWorkspace = ref<boolean>(true);
   const isRefreshing = ref<boolean>(false);
   const workspaceError = ref<string | null>(null);
@@ -162,7 +165,10 @@ export function useNotes() {
       bookmarkCategories.value = normalizeBookmarkCategoryOrders(data.bookmarkCategories || []);
       bookmarks.value = Array.isArray(data.bookmarks) ? data.bookmarks : [];
       userSettings.value = data.settings || {};
-      notes.value = (data.notes || []).map((meta) => ({ ...meta, contentLoaded: false }));
+      notes.value = (data.notes || []).map((meta) => ({
+        ...meta,
+        contentLoaded: isAuthenticated.value ? false : Boolean(meta.contentLoaded),
+      }));
 
       // Ensure activeFolderId points to a valid folder
       if (!activeFolderId.value || !folders.value.some((f) => f.id === activeFolderId.value)) {
@@ -172,7 +178,7 @@ export function useNotes() {
     } catch (err: any) {
       workspaceError.value = err?.message || '无法连接服务器，请检查服务状态';
       if (!silent) {
-        showToast(workspaceError.value || '加载服务端数据失败');
+        showToast(workspaceError.value || '加载工作区数据失败');
       }
     } finally {
       isLoadingWorkspace.value = false;
@@ -184,7 +190,7 @@ export function useNotes() {
     await flushAllPendingNoteSaves();
     await loadWorkspaceFromServer(false);
     if (!workspaceError.value) {
-      showToast('已从服务器刷新最新数据');
+      showToast(isAuthenticated.value ? '已从服务器刷新最新数据' : '已刷新本地缓存数据');
     }
   }
 
@@ -255,6 +261,39 @@ export function useNotes() {
     }
   }
 
+  function handleWindowStorage(e: StorageEvent) {
+    if (!isAuthenticated.value && e.key === 'fengye_guest_workspace_v1') {
+      loadWorkspaceFromServer(true);
+    }
+  }
+
+  function clearPendingNoteSaveTimers() {
+    noteSaveTimers.forEach((timer) => clearTimeout(timer));
+    noteSaveTimers.clear();
+    pendingNoteUpdates.clear();
+    inFlightContentFetches.clear();
+  }
+
+  // Strictly isolate workspace state whenever auth identity changes (guest <-> logged-in user)
+  watch(
+    () => currentUser.value?.id || '',
+    async (nextUid, prevUid) => {
+      if (nextUid === prevUid) return;
+      clearPendingNoteSaveTimers();
+      folders.value = [];
+      notes.value = [];
+      bookmarks.value = [];
+      bookmarkCategories.value = [];
+      frequentFolderIds.value = [];
+      userSettings.value = {};
+      serverSearchNotes.value = [];
+      serverSearchBookmarks.value = [];
+      activeFolderId.value = '';
+      workspaceError.value = null;
+      await loadWorkspaceFromServer(false);
+    }
+  );
+
   onMounted(async () => {
     await loadWorkspaceFromServer(false);
     lastAutoRefreshAt = Date.now();
@@ -262,7 +301,9 @@ export function useNotes() {
     try {
       if (typeof BroadcastChannel !== 'undefined') {
         eventChannel = new BroadcastChannel('fengye-notes-events');
-        eventChannel.onmessage = () => {
+        eventChannel.onmessage = (event: MessageEvent) => {
+          const msgType = event?.data?.type;
+          if (msgType === 'auth-login' || msgType === 'auth-logout') return;
           triggerSilentRefresh();
         };
       }
@@ -270,6 +311,7 @@ export function useNotes() {
       eventChannel = null;
     }
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('storage', handleWindowStorage);
   });
 
   onUnmounted(() => {
@@ -277,6 +319,7 @@ export function useNotes() {
     if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
     if (searchAbortController) searchAbortController.abort();
     document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.removeEventListener('storage', handleWindowStorage);
     try {
       eventChannel?.close();
     } catch {
@@ -1292,18 +1335,21 @@ export function useNotes() {
 
   async function exportAllNotesBackupFromServer() {
     try {
-      showToast('正在从服务器打包全量备份...');
+      const isCloud = isAuthenticated.value;
+      showToast(isCloud ? '正在从服务器打包全量备份...' : '正在打包本地缓存全量备份...');
       const backup = await apiExportFullBackup();
       const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `枫叶云笔记_服务端全量备份_${new Date().toISOString().slice(0, 10)}.json`;
+      a.download = isCloud
+        ? `枫叶云笔记_服务端全量备份_${new Date().toISOString().slice(0, 10)}.json`
+        : `枫叶云笔记_本地缓存备份_${new Date().toISOString().slice(0, 10)}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast('服务端全量笔记与书签备份文件已导出');
+      showToast(isCloud ? '服务端全量笔记与书签备份文件已导出' : '本地缓存全量备份文件已导出');
     } catch (err: any) {
       showToast(err?.message || '导出全量备份失败');
     }

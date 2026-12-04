@@ -2,7 +2,11 @@
 import { ref, watch, onMounted, onUnmounted } from 'vue';
 import { RefreshCw, AlertCircle, ArrowLeft } from 'lucide-vue-next';
 import type { Note, NoteFormat } from '../types';
-import { apiGetNoteDetail, apiCreateNote, apiUpdateNote } from '../utils/serverApi';
+import {
+  storageGetNoteDetail as apiGetNoteDetail,
+  storageCreateNote as apiCreateNote,
+  storageUpdateNote as apiUpdateNote,
+} from '../utils/workspaceStorage';
 import { createDefaultDrawioXml } from '../utils/drawioTemplates';
 import { exportToXMind } from '../utils/xmind';
 import NoteEditor from './NoteEditor.vue';
@@ -197,7 +201,7 @@ async function flushPendingSave(useKeepalive = false) {
     notifyWorkspaceChanged('updated', targetId);
   } catch (err: any) {
     if (!useKeepalive) {
-      showToast(err?.message || '保存笔记到服务器失败');
+      showToast(err?.message || '保存笔记失败');
     }
   }
 }

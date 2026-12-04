@@ -353,7 +353,13 @@ async function initKityMinder() {
     // Position node collapse/expand (+/-) icon on the right side of each node
     const positionExpanderRight = (expander: any, node: any, fallbackBox?: any) => {
       if (!expander || !node || !node.parent) return;
-      const contentBox = typeof node.getContentBox === 'function' ? node.getContentBox() : fallbackBox;
+      const rawBox = typeof node.getContentBox === 'function' ? node.getContentBox() : null;
+      const contentBox =
+        rawBox && (rawBox.width > 0 || rawBox.height > 0)
+          ? rawBox
+          : fallbackBox && (fallbackBox.width > 0 || fallbackBox.height > 0)
+          ? fallbackBox
+          : rawBox || fallbackBox;
       if (!contentBox || typeof contentBox.right !== 'number' || typeof contentBox.cy !== 'number') {
         return;
       }
@@ -370,8 +376,12 @@ async function initKityMinder() {
           list.forEach((RendererCls: any) => {
             const proto = RendererCls?.prototype;
             if (!proto || proto.__rightExpanderPatched) return;
+            // Kity sets __KityClassName on the constructor (not prototype), so proto.getType() returns undefined
             const typeName =
-              typeof proto.getType === 'function' ? proto.getType() : RendererCls?.name || '';
+              RendererCls?.__KityClassName ||
+              RendererCls?.name ||
+              (typeof proto.getType === 'function' ? proto.getType() : '') ||
+              '';
             if (typeName === 'ExpanderRenderer' && typeof proto.update === 'function') {
               const origUpdate = proto.update;
               proto.update = function (expander: any, node: any, box: any) {
@@ -385,10 +395,10 @@ async function initKityMinder() {
         });
       }
     } catch {
-      // Fallback handled by layoutapply listener below
+      // Fallback handled by layoutapply & noderender listeners below
     }
 
-    minder.on('layoutapply', (e: any) => {
+    const syncNodeExpanderPosition = (e: any) => {
       const node = e?.node;
       if (!node || !node.parent) return;
       const r = typeof node.getRenderer === 'function' ? node.getRenderer('ExpanderRenderer') : null;
@@ -396,7 +406,10 @@ async function initKityMinder() {
       if (shape) {
         positionExpanderRight(shape, node);
       }
-    });
+    };
+
+    minder.on('layoutapply', syncNodeExpanderPosition);
+    minder.on('noderender', syncNodeExpanderPosition);
 
     (window as any).currentMinder = minder;
     minderInstance.value = minder;

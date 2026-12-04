@@ -171,6 +171,37 @@ CREATE TABLE `user_settings` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户服务端偏好配置表';
 
 -- ------------------------------------------------------------------------------
+-- 6.1 用户账号表 (users) 与 服务端会话表 (user_sessions)
+-- ------------------------------------------------------------------------------
+DROP TABLE IF EXISTS `user_sessions`;
+DROP TABLE IF EXISTS `users`;
+
+CREATE TABLE `users` (
+  `id` VARCHAR(64) NOT NULL COMMENT '用户唯一ID',
+  `username` VARCHAR(64) NOT NULL COMMENT '登录用户名(唯一)',
+  `display_name` VARCHAR(64) NOT NULL DEFAULT '' COMMENT '显示名称',
+  `password_hash` VARCHAR(255) NOT NULL COMMENT '加盐 scrypt/password_hash 摘要',
+  `role` VARCHAR(16) NOT NULL DEFAULT 'user' COMMENT '角色(admin/user)',
+  `created_at` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '创建时间',
+  `updated_at` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '更新时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_users_username` (`username`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='用户账号表';
+
+CREATE TABLE `user_sessions` (
+  `token_hash` VARCHAR(64) NOT NULL COMMENT '会话令牌SHA-256哈希',
+  `user_id` VARCHAR(64) NOT NULL COMMENT '关联 users.id',
+  `expires_at_ms` BIGINT NOT NULL COMMENT '过期时间戳(毫秒)',
+  `created_at` VARCHAR(32) NOT NULL DEFAULT '' COMMENT '创建时间',
+  PRIMARY KEY (`token_hash`),
+  KEY `idx_user_sessions_user` (`user_id`),
+  KEY `idx_user_sessions_expires` (`expires_at_ms`),
+  CONSTRAINT `fk_user_sessions_user`
+    FOREIGN KEY (`user_id`) REFERENCES `users` (`id`)
+    ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='服务端登录会话表';
+
+-- ------------------------------------------------------------------------------
 -- 7. 初始化演示种子数据 (Seed Data)
 -- ------------------------------------------------------------------------------
 INSERT INTO `folders` (`id`, `user_id`, `parent_id`, `name`, `order_num`, `is_collapsed`, `color`, `is_frequent`, `frequent_order`, `created_at`, `updated_at`, `updated_at_ms`) VALUES

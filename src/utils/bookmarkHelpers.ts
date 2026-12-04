@@ -1,6 +1,8 @@
 /**
  * Safe URL normalization, automatic favicon resolution, and domain badge utilities for website bookmarks.
  */
+import { getAuthHeaders } from './serverApi';
+import { isAuthenticatedSession } from '../composables/useAuth';
 
 export function normalizeBookmarkUrl(raw: string): { valid: boolean; url: string; error?: string } {
   const trimmed = (raw || '').trim();
@@ -140,6 +142,9 @@ export async function fetchTargetSiteMetadata(
   }
 
   const defaultIcon = getDefaultFaviconUrl(normalized.url);
+  if (!isAuthenticatedSession()) {
+    return { iconUrl: defaultIcon, resolvedFromHtml: false };
+  }
   try {
     const parsed = new URL(normalized.url);
     if (isPrivateOrLocalHostname(parsed.hostname)) {
@@ -167,7 +172,11 @@ export async function fetchTargetSiteMetadata(
       {
         method: 'GET',
         signal: controller.signal,
-        headers: { Accept: 'application/json' },
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          ...getAuthHeaders(),
+        },
       }
     );
     if (!resp.ok) {

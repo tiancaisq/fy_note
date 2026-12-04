@@ -19,6 +19,27 @@ export interface ServerSearchResponseData {
   bookmarks: Bookmark[];
 }
 
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  createdAt: string;
+}
+
+export interface AuthStatusData {
+  initialized: boolean;
+  envAdminConfigured: boolean;
+  authenticated: boolean;
+  user: AuthUser | null;
+}
+
+export interface AuthSessionData {
+  user: AuthUser;
+  token: string;
+  expiresAtMs: number;
+}
+
 export interface ApiResponse<T = any> {
   code: number;
   success: boolean;
@@ -29,13 +50,37 @@ export interface ApiResponse<T = any> {
 
 const API_BASE = ((import.meta as any).env?.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
 
+// Session token held strictly in JS memory (never persisted in localStorage / sessionStorage)
+let inMemorySessionToken: string | null = null;
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setSessionToken(token: string | null): void {
+  inMemorySessionToken = token && token.trim() ? token.trim() : null;
+}
+
+export function getAuthHeaders(): Record<string, string> {
+  const headers: Record<string, string> = {
+    'X-Requested-With': 'XMLHttpRequest',
+  };
+  if (inMemorySessionToken) {
+    headers['Authorization'] = `Bearer ${inMemorySessionToken}`;
+  }
+  return headers;
+}
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
 async function requestJson<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit = {},
+  skipUnauthorizedHook = false
 ): Promise<ApiResponse<T>> {
   const url = `${API_BASE}${endpoint.startsWith('/') ? endpoint : '/' + endpoint}`;
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    ...getAuthHeaders(),
     ...((options.headers as Record<string, string>) || {}),
   };
   if (options.body && !headers['Content-Type']) {
@@ -45,6 +90,7 @@ async function requestJson<T>(
   const resp = await fetch(url, {
     ...options,
     headers,
+    credentials: 'include',
     cache: 'no-store',
   });
 
@@ -56,10 +102,87 @@ async function requestJson<T>(
     throw new Error(`服务端返回了无效的响应 (${resp.status})`);
   }
 
+  if (resp.status === 401 && !skipUnauthorizedHook) {
+    setSessionToken(null);
+    unauthorizedHandler?.();
+  }
+
   if (!resp.ok || !json.success) {
     throw new Error(json.message || `服务端请求失败 (${resp.status})`);
   }
   return json;
+}
+
+// ==========================================
+// Authentication (Server-Side Sessions)
+// ==========================================
+export async function apiGetAuthStatus(): Promise<AuthStatusData> {
+  const res = await requestJson<AuthStatusData>('/auth/status', { method: 'GET' }, true);
+  if (!res.data) {
+    throw new Error('获取登录状态失败');
+  }
+  return res.data;
+}
+
+export async function apiSetupAdmin(payload: {
+  username: string;
+  password: string;
+  displayName?: string;
+}): Promise<AuthSessionData> {
+  const res = await requestJson<AuthSessionData>(
+    '/auth/setup',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    true
+  );
+  if (!res.data) throw new Error('初始化管理员失败');
+  setSessionToken(res.data.token);
+  return res.data;
+}
+
+export async function apiLogin(payload: {
+  username: string;
+  password: string;
+}): Promise<AuthSessionData> {
+  const res = await requestJson<AuthSessionData>(
+    '/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    true
+  );
+  if (!res.data) throw new Error('登录失败');
+  setSessionToken(res.data.token);
+  return res.data;
+}
+
+export async function apiRegister(payload: {
+  username: string;
+  password: string;
+  displayName?: string;
+}): Promise<AuthSessionData> {
+  const res = await requestJson<AuthSessionData>(
+    '/auth/register',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    true
+  );
+  if (!res.data) throw new Error('注册失败');
+  setSessionToken(res.data.token);
+  return res.data;
+}
+
+export async function apiLogout(): Promise<void> {
+  try {
+    await requestJson('/auth/logout', { method: 'POST' }, true);
+  } finally {
+    setSessionToken(null);
+  }
 }
 
 // ==========================================
@@ -183,8 +306,33 @@ export async function apiSearchWorkspace(
   return res.data || { notes: [], bookmarks: [] };
 }
 
+export interface BackupImportResult {
+  mode: 'merge' | 'replace';
+  sourceVersion: string;
+  foldersCount: number;
+  notesCount: number;
+  frequentFoldersCount: number;
+  bookmarkCategoriesCount: number;
+  bookmarksCount: number;
+  skippedBookmarksCount: number;
+}
+
 export async function apiExportFullBackup(): Promise<any> {
   const res = await requestJson<any>('/export', { method: 'GET' });
+  return res.data;
+}
+
+export async function apiImportFullBackup(
+  backup: any,
+  mode: 'merge' | 'replace' = 'merge'
+): Promise<BackupImportResult> {
+  const res = await requestJson<BackupImportResult>('/import', {
+    method: 'POST',
+    body: JSON.stringify({ backup, mode }),
+  });
+  if (!res.data) {
+    throw new Error('服务端未返回导入结果');
+  }
   return res.data;
 }
 

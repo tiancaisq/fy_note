@@ -13,9 +13,15 @@ import {
   Keyboard,
   Bookmark,
   ExternalLink,
-  Database
+  Database,
+  DatabaseBackup,
+  LogOut,
+  LogIn,
+  CloudUpload,
+  HardDrive
 } from 'lucide-vue-next';
 import { SearchResultItem, BookmarkSearchResultItem } from '../types';
+import type { AuthUser } from '../utils/serverApi';
 import FileFormatIcon from './icons/FileFormatIcon.vue';
 import BookmarkIconBadge from './BookmarkIconBadge.vue';
 
@@ -32,17 +38,25 @@ const props = defineProps<{
   isSearching?: boolean;
   isRefreshing?: boolean;
   activeFolderName?: string;
+  currentUser?: AuthUser | null;
+  isAuthenticated?: boolean;
+  hasLocalCache?: boolean;
+  localCacheNotesCount?: number;
 }>();
 
 const emit = defineEmits<{
   (e: 'update:searchQuery', val: string): void;
   (e: 'openImport'): void;
+  (e: 'openImportBackup'): void;
   (e: 'exportAll'): void;
   (e: 'emptyTrash'): void;
   (e: 'selectSearchResult', item: SearchResultItem): void;
   (e: 'selectBookmarkSearchResult', item: BookmarkSearchResultItem): void;
   (e: 'openShortcuts'): void;
   (e: 'refresh'): void;
+  (e: 'logout'): void;
+  (e: 'openLogin'): void;
+  (e: 'openLocalSync'): void;
 }>();
 
 const isUserMenuOpen = ref(false);
@@ -166,7 +180,7 @@ function getHighlightParts(text: string, query: string): HighlightPart[] {
           :value="searchQuery"
           @input="handleSearchInput"
           @focus="handleSearchFocus"
-          placeholder="服务端全文搜索笔记标题、正文、标签或书签..."
+          :placeholder="isAuthenticated ? '服务端全文搜索笔记标题、正文、标签或书签...' : '搜索本地缓存笔记标题、正文、标签或书签...'"
           class="w-full h-8.5 pl-9 pr-8 bg-[#f5f6f8] text-sm text-gray-800 placeholder-gray-400 rounded-lg border border-transparent focus:border-blue-300 focus:bg-white focus:ring-2 focus:ring-blue-100 transition-all outline-none"
         />
 
@@ -191,11 +205,11 @@ function getHighlightParts(text: string, query: string): HighlightPart[] {
         class="absolute left-0 right-0 top-11 bg-white rounded-xl shadow-2xl border border-gray-200 max-h-[70vh] overflow-y-auto z-50 animate-in fade-in duration-100 divide-y divide-gray-100"
       >
         <div class="px-4 py-2 bg-gray-50/80 flex items-center justify-between text-xs text-gray-500">
-          <span v-if="isSearching">正在从服务器检索...</span>
+          <span v-if="isSearching">{{ isAuthenticated ? '正在从服务器检索...' : '正在检索本地缓存...' }}</span>
           <span v-else>
             共找到 <strong class="text-blue-600 font-semibold tabular-nums">{{ searchResults.totalCount }}</strong> 条匹配结果
           </span>
-          <span class="text-[11px] text-gray-400">服务端实时检索</span>
+          <span class="text-[11px] text-gray-400">{{ isAuthenticated ? '服务端实时检索' : '本地缓存检索' }}</span>
         </div>
 
         <!-- Empty Results -->
@@ -388,11 +402,24 @@ function getHighlightParts(text: string, query: string): HighlightPart[] {
         id="btn-refresh-server"
         @click="emit('refresh')"
         :disabled="isRefreshing"
-        class="flex items-center gap-1 text-xs text-gray-600 hover:text-blue-600 hover:bg-blue-50 px-2.5 py-1 rounded-md border border-gray-200/80 transition-colors cursor-pointer disabled:opacity-60"
-        title="从服务器重新拉取最新数据"
+        class="flex items-center gap-1 text-xs text-gray-600 hover:text-blue-600 hover:bg-blue-50 px-2.5 py-1 rounded-md border border-gray-200/80 transition-colors cursor-pointer disabled:opacity-60 whitespace-nowrap shrink-0"
+        :title="isAuthenticated ? '从服务器重新拉取最新数据' : '重新读取浏览器本地缓存'"
       >
         <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin text-blue-500': isRefreshing }" />
         <span class="hidden sm:inline">刷新</span>
+      </button>
+
+      <!-- Guest Mode Login Trigger -->
+      <button
+        v-if="!isAuthenticated"
+        id="btn-header-login"
+        type="button"
+        @click="emit('openLogin')"
+        class="flex items-center gap-1.5 text-xs font-medium text-white bg-blue-600 hover:bg-blue-700 px-3 py-1.5 rounded-md transition-colors cursor-pointer whitespace-nowrap shrink-0"
+        title="登录云端账号以同步笔记"
+      >
+        <LogIn class="w-3.5 h-3.5" />
+        <span>登录</span>
       </button>
 
       <!-- User Profile Dropdown -->
@@ -400,23 +427,50 @@ function getHighlightParts(text: string, query: string): HighlightPart[] {
         <button
           id="user-profile-menu-btn"
           @click="isUserMenuOpen = !isUserMenuOpen"
-          class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition-colors border border-slate-200 cursor-pointer"
-          title="数据与工具"
+          class="w-8 h-8 rounded-full flex items-center justify-center transition-colors border cursor-pointer relative"
+          :class="
+            isAuthenticated
+              ? 'bg-blue-50 hover:bg-blue-100 text-blue-600 border-blue-200'
+              : 'bg-slate-100 hover:bg-slate-200 text-slate-500 border-slate-200'
+          "
+          :title="isAuthenticated ? '账号与云端数据' : '本地缓存与工具'"
         >
-          <User class="w-4 h-4 text-slate-500" />
+          <User class="w-4 h-4" />
         </button>
 
         <div
           v-if="isUserMenuOpen"
           id="user-profile-dropdown"
-          class="absolute right-0 mt-2 w-60 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-in fade-in zoom-in-95 duration-100"
+          class="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-gray-100 py-2 z-50 animate-in fade-in zoom-in-95 duration-100"
           @click.stop
         >
           <div class="px-4 py-2.5 border-b border-gray-100">
-            <div class="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
-              <Database class="w-3.5 h-3.5 text-blue-600" />
-              <span>服务端数据库直连</span>
-            </div>
+            <template v-if="isAuthenticated && currentUser">
+              <div class="mb-2 pb-2 border-b border-gray-100">
+                <div class="text-sm font-semibold text-gray-900 truncate">
+                  {{ currentUser.displayName || currentUser.username }}
+                </div>
+                <div class="text-[11px] text-gray-400 truncate">
+                  @{{ currentUser.username }}
+                  <span aria-hidden="true"> · </span>
+                  <span>{{ currentUser.role === 'admin' ? '管理员' : '成员' }}</span>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
+                <Database class="w-3.5 h-3.5 text-blue-600" />
+                <span>服务端数据库直连</span>
+              </div>
+            </template>
+            <template v-else>
+              <div class="flex items-center gap-1.5 text-xs font-semibold text-gray-800">
+                <HardDrive class="w-3.5 h-3.5 text-amber-600" />
+                <span>本地缓存模式（未登录）</span>
+              </div>
+              <p class="mt-1 text-[11px] text-gray-400 leading-relaxed">
+                数据仅保存在当前浏览器本地缓存，登录后可自动同步至云端。
+              </p>
+            </template>
+
             <div class="mt-2 flex items-center justify-between text-xs text-gray-500">
               <span>笔记总数</span>
               <span class="font-medium text-blue-600 tabular-nums">{{ notesCount }} 篇</span>
@@ -428,6 +482,38 @@ function getHighlightParts(text: string, query: string): HighlightPart[] {
           </div>
 
           <div class="py-1 text-sm text-gray-700">
+            <template v-if="!isAuthenticated">
+              <button
+                @click="emit('openLogin'); isUserMenuOpen = false;"
+                id="user-menu-login-btn"
+                class="w-full px-4 py-2 text-left text-blue-600 font-medium hover:bg-blue-50 flex items-center gap-2.5 cursor-pointer"
+              >
+                <LogIn class="w-4 h-4 text-blue-600" />
+                <span>登录 / 注册云端账号</span>
+              </button>
+              <div class="my-1 border-t border-gray-100"></div>
+            </template>
+
+            <template v-else-if="hasLocalCache">
+              <button
+                @click="emit('openLocalSync'); isUserMenuOpen = false;"
+                id="user-menu-sync-local-btn"
+                class="w-full px-4 py-2 text-left text-blue-600 font-medium hover:bg-blue-50 flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span class="flex items-center gap-2.5">
+                  <CloudUpload class="w-4 h-4 text-blue-600" />
+                  <span>同步本地缓存到云端</span>
+                </span>
+                <span
+                  v-if="localCacheNotesCount && localCacheNotesCount > 0"
+                  class="text-[11px] text-blue-600 tabular-nums"
+                >
+                  {{ localCacheNotesCount }} 篇
+                </span>
+              </button>
+              <div class="my-1 border-t border-gray-100"></div>
+            </template>
+
             <button
               @click="emit('openShortcuts'); isUserMenuOpen = false;"
               class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2.5 cursor-pointer"
@@ -449,8 +535,28 @@ function getHighlightParts(text: string, query: string): HighlightPart[] {
               class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2.5 cursor-pointer"
             >
               <Download class="w-4 h-4 text-gray-400" />
-              <span>导出服务端全量备份</span>
+              <span>{{ isAuthenticated ? '导出服务端全量备份' : '导出本地全量备份' }}</span>
             </button>
+            <button
+              v-if="isAuthenticated"
+              @click="emit('openImportBackup'); isUserMenuOpen = false;"
+              id="user-menu-import-backup-btn"
+              class="w-full px-4 py-2 text-left hover:bg-gray-50 flex items-center gap-2.5 cursor-pointer"
+            >
+              <DatabaseBackup class="w-4 h-4 text-gray-400" />
+              <span>导入服务端全量备份</span>
+            </button>
+            <template v-if="isAuthenticated">
+              <div class="my-1 border-t border-gray-100"></div>
+              <button
+                @click="emit('logout'); isUserMenuOpen = false;"
+                id="user-menu-logout-btn"
+                class="w-full px-4 py-2 text-left text-rose-600 hover:bg-rose-50 flex items-center gap-2.5 cursor-pointer"
+              >
+                <LogOut class="w-4 h-4 text-rose-500" />
+                <span>退出登录</span>
+              </button>
+            </template>
           </div>
         </div>
       </div>

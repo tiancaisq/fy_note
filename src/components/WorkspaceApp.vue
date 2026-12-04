@@ -2,10 +2,13 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { RefreshCw, AlertCircle } from 'lucide-vue-next';
 import { useNotes } from '../composables/useNotes';
+import { useAuth } from '../composables/useAuth';
 import Header from './Header.vue';
 import Sidebar from './Sidebar.vue';
 import NoteList from './NoteList.vue';
 import ImportModal from './ImportModal.vue';
+import BackupImportModal from './BackupImportModal.vue';
+import LocalSyncModal from './LocalSyncModal.vue';
 import MoveModal from './MoveModal.vue';
 import NewFolderModal from './NewFolderModal.vue';
 import RenameNoteModal from './RenameNoteModal.vue';
@@ -14,6 +17,7 @@ import ConfirmModal from './ConfirmModal.vue';
 import TimelineView from './TimelineView.vue';
 import BookmarksView from './BookmarksView.vue';
 import { Folder, Note, Bookmark, BookmarkCategory, BookmarkSearchResultItem } from '../types';
+import type { BackupImportResult } from '../utils/serverApi';
 
 const {
   isLoadingWorkspace,
@@ -111,7 +115,19 @@ const {
   deleteBookmarkCategory,
 } = useNotes();
 
-// Server-persisted UI preferences (zero browser localStorage)
+const {
+  currentUser,
+  isAuthenticated,
+  isLocalSyncModalOpen,
+  localCacheSummary,
+  openLoginModal,
+  openLocalSyncModal,
+  closeLocalSyncModal,
+  refreshLocalCacheSummary,
+  logoutAccount,
+} = useAuth();
+
+// Persisted UI preferences (server-side when logged in, local cache when guest)
 const isSidebarCollapsed = computed<boolean>(() => userSettings.value.sidebar_collapsed === 'true');
 const bookmarkSortModeSetting = computed<string>(
   () => userSettings.value.bookmark_sort_mode || 'custom'
@@ -177,7 +193,9 @@ function handlePromptPermanentlyDelete(noteId: string) {
     isOpen: true,
     title: '彻底删除笔记',
     message: `确定要彻底删除笔记《${note.title || '无标题笔记'}》吗？`,
-    subMessage: '此操作不可撤销，该笔记及其正文内容将从服务器数据库中永久清除且无法找回。',
+    subMessage: isAuthenticated.value
+      ? '此操作不可撤销，该笔记及其正文内容将从服务器数据库中永久清除且无法找回。'
+      : '此操作不可撤销，该笔记及其正文内容将从当前浏览器本地缓存中永久清除且无法找回。',
     confirmText: '彻底删除',
     cancelText: '取消',
     dangerLevel: 'danger',
@@ -216,7 +234,9 @@ function handlePromptBatchPermanentlyDelete(noteIds: string[]) {
     isOpen: true,
     title: '批量彻底删除',
     message: `确定要彻底删除选中的 ${noteIds.length} 篇笔记吗？`,
-    subMessage: '此操作不可撤销，选中的所有笔记及其正文内容将从服务器数据库中永久清除且无法找回。',
+    subMessage: isAuthenticated.value
+      ? '此操作不可撤销，选中的所有笔记及其正文内容将从服务器数据库中永久清除且无法找回。'
+      : '此操作不可撤销，选中的所有笔记及其正文内容将从当前浏览器本地缓存中永久清除且无法找回。',
     confirmText: '彻底删除',
     cancelText: '取消',
     dangerLevel: 'danger',
@@ -372,6 +392,7 @@ function handleSelectBookmarkSearchResult(item: BookmarkSearchResultItem) {
 // Folder edit / new modal state
 const editingFolder = ref<Folder | null>(null);
 const isShortcutsModalOpen = ref(false);
+const isImportBackupModalOpen = ref(false);
 
 function handleOpenNewFolder(parentFolder?: Folder) {
   editingFolder.value = null;
@@ -421,7 +442,52 @@ async function handleBatchImport(
       console.error('Import failed for file:', f.name, err);
     }
   }
-  showToast(`成功导入 ${successCount} 个文件至服务器`);
+  showToast(
+    isAuthenticated.value
+      ? `成功导入 ${successCount} 个文件至服务器`
+      : `成功导入 ${successCount} 个文件至本地缓存`
+  );
+}
+
+function handleOpenImportBackup() {
+  if (!isAuthenticated.value) {
+    openLoginModal('login');
+    showToast('请先登录云端账号后再导入服务端全量备份');
+    return;
+  }
+  isImportBackupModalOpen.value = true;
+}
+
+async function handleFullBackupImported(result: BackupImportResult) {
+  await reloadWorkspace();
+  const modeLabel = result.mode === 'replace' ? '覆盖导入完成' : '合并导入完成';
+  const parts: string[] = [];
+  if (result.foldersCount > 0) parts.push(`${result.foldersCount} 个目录`);
+  if (result.notesCount > 0) parts.push(`${result.notesCount} 篇笔记`);
+  if (result.bookmarksCount > 0) parts.push(`${result.bookmarksCount} 条书签`);
+  const summary = parts.length > 0 ? `：已导入 ${parts.join('、')}` : '';
+  const skippedSuffix =
+    result.skippedBookmarksCount > 0
+      ? `（跳过 ${result.skippedBookmarksCount} 条无效链接书签）`
+      : '';
+  showToast(`${modeLabel}${summary}${skippedSuffix}`);
+}
+
+async function handleLocalSynced(result: BackupImportResult, clearedLocal: boolean) {
+  refreshLocalCacheSummary();
+  await reloadWorkspace();
+  const parts: string[] = [];
+  if (result.foldersCount > 0) parts.push(`${result.foldersCount} 个目录`);
+  if (result.notesCount > 0) parts.push(`${result.notesCount} 篇笔记`);
+  if (result.bookmarksCount > 0) parts.push(`${result.bookmarksCount} 条书签`);
+  const summary = parts.length > 0 ? `：已合并 ${parts.join('、')}` : '';
+  const suffix = clearedLocal ? '，本地缓存已清理' : '';
+  showToast(`本地数据已同步至云端${summary}${suffix}`);
+}
+
+function handleLocalCacheCleared() {
+  refreshLocalCacheSummary();
+  showToast('已清空当前浏览器本地缓存');
 }
 
 // Escape key closes open application modals
@@ -429,6 +495,8 @@ function handleGlobalKeyDown(e: KeyboardEvent) {
   if (e.key === 'Escape') {
     if (isShortcutsModalOpen.value) {
       isShortcutsModalOpen.value = false;
+    } else if (isImportBackupModalOpen.value) {
+      isImportBackupModalOpen.value = false;
     } else if (isImportModalOpen.value) {
       isImportModalOpen.value = false;
     } else if (isMoveModalOpen.value) {
@@ -453,7 +521,7 @@ onUnmounted(() => {
 
 <template>
   <div id="fengye-notes-app" class="h-screen w-screen flex flex-col bg-white overflow-hidden text-slate-800 font-sans antialiased">
-    <!-- Top Header (Server-Side Global Search + Refresh + User Menu) -->
+    <!-- Top Header (Global Search + Refresh + Login / User Menu) -->
     <Header
       v-model:searchQuery="searchQuery"
       :notes-count="notes.filter((n) => !n.isDeleted).length"
@@ -462,22 +530,32 @@ onUnmounted(() => {
       :is-searching="isSearching"
       :is-refreshing="isRefreshing"
       :active-folder-name="activeFolder?.name"
+      :current-user="currentUser"
+      :is-authenticated="isAuthenticated"
+      :has-local-cache="localCacheSummary.hasData"
+      :local-cache-notes-count="localCacheSummary.notesCount + localCacheSummary.trashedNotesCount"
       @select-search-result="navigateToNoteFromSearch"
       @select-bookmark-search-result="handleSelectBookmarkSearchResult"
       @open-import="isImportModalOpen = true"
+      @open-import-backup="handleOpenImportBackup"
       @export-all="exportAllNotesBackupFromServer"
       @empty-trash="handlePromptEmptyTrash"
       @open-shortcuts="isShortcutsModalOpen = true"
       @refresh="reloadWorkspace"
+      @logout="logoutAccount"
+      @open-login="openLoginModal('login')"
+      @open-local-sync="openLocalSyncModal()"
     />
 
-    <!-- Initial Server Loading / Connection Error State -->
+    <!-- Initial Workspace Loading / Connection Error State -->
     <div
       v-if="isLoadingWorkspace"
       class="flex-1 flex flex-col items-center justify-center bg-slate-50/50 gap-3 text-slate-500"
     >
       <RefreshCw class="w-6 h-6 text-blue-500 animate-spin" />
-      <p class="text-sm font-medium text-slate-600">正在从服务器加载工作区数据...</p>
+      <p class="text-sm font-medium text-slate-600">
+        {{ isAuthenticated ? '正在从服务器加载工作区数据...' : '正在加载本地缓存工作区...' }}
+      </p>
     </div>
 
     <div
@@ -516,10 +594,6 @@ onUnmounted(() => {
         :collapsed="isSidebarCollapsed"
         @select-folder="selectFolder"
         @select-view="selectView"
-        @create-new-note="createNewNote()"
-        @create-new-mind-map="createNewMindMap()"
-        @create-new-drawio="createNewDrawioDiagram()"
-        @open-import="isImportModalOpen = true"
         @open-new-folder="handleOpenNewFolder"
         @rename-folder="handleOpenRenameFolder"
         @delete-folder="handlePromptDeleteFolder"
@@ -584,6 +658,7 @@ onUnmounted(() => {
           @create-new-note="createNewNote()"
           @create-new-mind-map="createNewMindMap()"
           @create-new-drawio="createNewDrawioDiagram()"
+          @open-import="isImportModalOpen = true"
           @toggle-star="toggleStar"
           @move-to-trash="handlePromptMoveToTrash"
           @restore-from-trash="restoreFromTrash"
@@ -610,6 +685,23 @@ onUnmounted(() => {
       :active-folder-id="activeFolderId"
       @close="isImportModalOpen = false"
       @import-files="handleBatchImport"
+    />
+
+    <!-- Full Server Backup Import Modal (v4.0 & legacy v1/v2/v3 compatible) -->
+    <BackupImportModal
+      v-if="isAuthenticated && isImportBackupModalOpen"
+      @close="isImportBackupModalOpen = false"
+      @imported="handleFullBackupImported"
+    />
+
+    <!-- Post-Login Local Cache to Cloud Sync Confirmation Modal -->
+    <LocalSyncModal
+      v-if="isAuthenticated && isLocalSyncModalOpen && localCacheSummary.hasData"
+      :summary="localCacheSummary"
+      :account-name="currentUser?.displayName || currentUser?.username"
+      @close="closeLocalSyncModal"
+      @synced="handleLocalSynced"
+      @cleared="handleLocalCacheCleared"
     />
 
     <!-- Move Note Modal -->

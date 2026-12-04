@@ -262,6 +262,26 @@ function initSchema(db: DatabaseSync): void {
       updated_at TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (user_id, setting_key)
     );
+
+    CREATE TABLE IF NOT EXISTS users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL DEFAULT '',
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL DEFAULT 'user',
+      created_at TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT ''
+    );
+
+    CREATE TABLE IF NOT EXISTS user_sessions (
+      token_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      expires_at_ms INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT '',
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions(expires_at_ms);
   `);
 }
 
@@ -1610,3 +1630,863 @@ export function exportFullUserBackup(userId: string) {
     bookmarks: workspace.bookmarks,
   };
 }
+
+// ==========================================
+// Full Server-Side Backup Import (v4.0 + Legacy v1/v2/v3 Compatible)
+// ==========================================
+export interface BackupImportResult {
+  mode: 'merge' | 'replace';
+  sourceVersion: string;
+  foldersCount: number;
+  notesCount: number;
+  frequentFoldersCount: number;
+  bookmarkCategoriesCount: number;
+  bookmarksCount: number;
+  skippedBookmarksCount: number;
+}
+
+function parseBooleanFlag(val: any, defaultVal = false): boolean {
+  if (val === undefined || val === null) return defaultVal;
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val !== 0;
+  if (typeof val === 'string') {
+    const low = val.trim().toLowerCase();
+    if (low === '1' || low === 'true' || low === 'yes') return true;
+    if (low === '0' || low === 'false' || low === 'no' || low === '') return false;
+  }
+  return Boolean(val);
+}
+
+function parseLegacyTags(raw: any): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((t) => String(t || '').trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map((t) => String(t || '').trim()).filter(Boolean);
+        }
+      } catch {
+        // fallback to comma split
+      }
+    }
+    return trimmed
+      .split(/[,，]/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function inferNoteFormat(rawFormat: any, rawType: any, content: string): NoteFormat {
+  const candidate = String(rawFormat || rawType || '').trim().toLowerCase();
+  if (candidate === 'markdown' || candidate === 'mindmap' || candidate === 'drawio' || candidate === 'text') {
+    return candidate as NoteFormat;
+  }
+  const trimmed = (content || '').trim();
+  if (trimmed.startsWith('{') && trimmed.includes('"root"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed === 'object' && parsed.root) {
+        return 'mindmap';
+      }
+    } catch {
+      // ignore
+    }
+  }
+  if (trimmed.includes('<mxfile') || trimmed.includes('<mxGraphModel')) {
+    return 'drawio';
+  }
+  return 'markdown';
+}
+
+function sanitizeSafeHttpUrlForImport(rawUrl: any): string | null {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) return null;
+  if (/^(javascript|data|vbscript|file):/i.test(trimmed)) return null;
+  try {
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (!parsed.hostname) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function importFullUserBackup(
+  userId: string,
+  rawPayload: any,
+  mode: 'merge' | 'replace' = 'merge'
+): BackupImportResult {
+  if (!rawPayload || (typeof rawPayload !== 'object' && !Array.isArray(rawPayload))) {
+    throw new Error('备份文件格式无效：需要 JSON 对象或笔记数组');
+  }
+
+  // Unwrap common API/backup wrapper envelopes (e.g. { data: {...} } or raw array of notes)
+  let root: any = rawPayload;
+  if (Array.isArray(root)) {
+    root = { version: 'legacy-array', notes: root };
+  } else if (root.data && typeof root.data === 'object' && !Array.isArray(root.data)) {
+    const inner = root.data;
+    if (
+      Array.isArray(inner.notes) ||
+      Array.isArray(inner.folders) ||
+      Array.isArray(inner.bookmarks)
+    ) {
+      root = inner;
+    }
+  }
+
+  const rawFolders: any[] = Array.isArray(root.folders) ? root.folders : [];
+  const rawNotes: any[] = Array.isArray(root.notes) ? root.notes : [];
+  const rawBookmarkCategories: any[] = Array.isArray(root.bookmarkCategories)
+    ? root.bookmarkCategories
+    : Array.isArray(root.bookmark_categories)
+    ? root.bookmark_categories
+    : [];
+  const rawBookmarks: any[] = Array.isArray(root.bookmarks) ? root.bookmarks : [];
+
+  if (
+    rawFolders.length === 0 &&
+    rawNotes.length === 0 &&
+    rawBookmarkCategories.length === 0 &&
+    rawBookmarks.length === 0
+  ) {
+    throw new Error('备份文件中未检测到有效的目录、笔记或书签数据');
+  }
+
+  if (
+    rawFolders.length > 5000 ||
+    rawNotes.length > 10000 ||
+    rawBookmarkCategories.length > 5000 ||
+    rawBookmarks.length > 10000
+  ) {
+    throw new Error('备份数据量超出单次导入上限');
+  }
+
+  const sourceVersion = String(
+    root.version || (root.bookmarkCategories || root.bookmark_categories ? 'legacy-v3' : 'legacy-v1/v2')
+  ).slice(0, 64);
+
+  // Gather frequent folder IDs from all legacy & v4.0 locations
+  const rawFrequentList: string[] = [];
+  const pushFreq = (val: any) => {
+    if (!val) return;
+    if (typeof val === 'string' && val.trim()) {
+      rawFrequentList.push(val.trim());
+    } else if (typeof val === 'object' && typeof val.id === 'string' && val.id.trim()) {
+      rawFrequentList.push(val.id.trim());
+    }
+  };
+
+  if (Array.isArray(root.frequentFolderIds)) {
+    root.frequentFolderIds.forEach(pushFreq);
+  } else if (Array.isArray(root.frequent_folder_ids)) {
+    root.frequent_folder_ids.forEach(pushFreq);
+  } else if (Array.isArray(root.frequentFolders)) {
+    root.frequentFolders.forEach(pushFreq);
+  } else if (root.settings && typeof root.settings === 'object') {
+    const sf = root.settings.frequent_folder_ids || root.settings.frequentFolderIds;
+    if (Array.isArray(sf)) {
+      sf.forEach(pushFreq);
+    } else if (typeof sf === 'string' && sf.trim().startsWith('[')) {
+      try {
+        const parsed = JSON.parse(sf);
+        if (Array.isArray(parsed)) parsed.forEach(pushFreq);
+      } catch {}
+    }
+  }
+
+  // Also capture per-folder isFrequent / is_frequent flags from v4/SQL exports
+  const folderFlaggedFrequent = rawFolders
+    .filter((f) => f && parseBooleanFlag(f.isFrequent ?? f.is_frequent, false))
+    .sort((a, b) => Number(a.frequentOrder ?? a.frequent_order ?? 0) - Number(b.frequentOrder ?? b.frequent_order ?? 0));
+  for (const f of folderFlaggedFrequent) {
+    if (f?.id) rawFrequentList.push(String(f.id));
+  }
+
+  const db = getDb();
+  const nowStr = formatServerDateTime();
+  const nowMs = Date.now();
+
+  let foldersCount = 0;
+  let notesCount = 0;
+  let frequentFoldersCount = 0;
+  let bookmarkCategoriesCount = 0;
+  let bookmarksCount = 0;
+  let skippedBookmarksCount = 0;
+
+  runInTransaction(db, () => {
+    // Mark user initialized so seed data will not overwrite imported backup
+    db.prepare(
+      'INSERT OR REPLACE INTO user_settings (user_id, setting_key, setting_value, updated_at) VALUES (?, ?, ?, ?)'
+    ).run(userId, '__initialized__', '1', nowStr);
+
+    if (mode === 'replace') {
+      // Strictly delete ONLY records belonging to the current authenticated userId
+      db.prepare('DELETE FROM bookmarks WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM bookmark_categories WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM notes WHERE user_id = ?').run(userId); // Cascades to note_contents & note_tags
+      db.prepare('DELETE FROM tags WHERE user_id = ?').run(userId);
+      db.prepare('DELETE FROM folders WHERE user_id = ?').run(userId);
+    }
+
+    // Helper: detect IDs owned by OTHER users so cross-tenant rows can never be overwritten
+    const getForeignOwner = (table: 'folders' | 'notes' | 'bookmark_categories' | 'bookmarks', id: string): boolean => {
+      const row = db.prepare(`SELECT user_id FROM ${table} WHERE id = ? LIMIT 1`).get(id) as
+        | { user_id?: string }
+        | undefined;
+      return Boolean(row && String(row.user_id) !== userId);
+    };
+
+    const folderIdMap = new Map<string, string>();
+    const normalizedFolders: Array<{
+      id: string;
+      rawParentId: string | null;
+      name: string;
+      orderNum: number;
+      isCollapsed: number;
+      color: string | null;
+      createdAt: string;
+      updatedAt: string;
+      updatedAtMs: number;
+    }> = [];
+
+    for (let i = 0; i < rawFolders.length; i++) {
+      const f = rawFolders[i];
+      if (!f || typeof f !== 'object') continue;
+      const rawId = String(f.id || '').trim() || `folder-imp-${crypto.randomBytes(6).toString('hex')}`;
+      let targetId = rawId.slice(0, 64);
+      if (getForeignOwner('folders', targetId)) {
+        targetId = `folder-${crypto.randomBytes(8).toString('hex')}`;
+      }
+      folderIdMap.set(rawId, targetId);
+
+      const rawParent = f.parentId ?? f.parent_id ?? null;
+      const rawIsCollapsed =
+        f.is_collapsed !== undefined
+          ? parseBooleanFlag(f.is_collapsed, false)
+          : f.isOpen !== undefined
+          ? !parseBooleanFlag(f.isOpen, true)
+          : false;
+
+      normalizedFolders.push({
+        id: targetId,
+        rawParentId: rawParent ? String(rawParent).trim() : null,
+        name: String(f.name || '未命名文件夹').trim().slice(0, 128) || '未命名文件夹',
+        orderNum: Number(f.order ?? f.order_num ?? i + 1) || 0,
+        isCollapsed: rawIsCollapsed ? 1 : 0,
+        color: f.color ? String(f.color).slice(0, 32) : null,
+        createdAt: String(f.createdAt || f.created_at || nowStr).slice(0, 32),
+        updatedAt: String(f.updatedAt || f.updated_at || nowStr).slice(0, 32),
+        updatedAtMs: Number(f.updatedAtMs ?? f.updated_at_ms ?? nowMs) || nowMs,
+      });
+    }
+
+    // Build ordered frequent folder map using remapped IDs
+    const uniqueFrequentIds: string[] = [];
+    const seenFreq = new Set<string>();
+    for (const rawFid of rawFrequentList) {
+      const mapped = folderIdMap.get(rawFid) || rawFid;
+      if (!seenFreq.has(mapped)) {
+        seenFreq.add(mapped);
+        uniqueFrequentIds.push(mapped);
+      }
+    }
+    const frequentOrderMap = new Map<string, number>();
+    uniqueFrequentIds.forEach((fid, idx) => {
+      frequentOrderMap.set(fid, idx + 1);
+    });
+
+    const upsertFolderStmt = db.prepare(`
+      INSERT INTO folders
+        (id, user_id, parent_id, name, order_num, is_collapsed, color, is_frequent, frequent_order, created_at, updated_at, updated_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        parent_id = excluded.parent_id,
+        name = excluded.name,
+        order_num = excluded.order_num,
+        is_collapsed = excluded.is_collapsed,
+        color = excluded.color,
+        is_frequent = excluded.is_frequent,
+        frequent_order = excluded.frequent_order,
+        updated_at = excluded.updated_at,
+        updated_at_ms = excluded.updated_at_ms
+      WHERE folders.user_id = excluded.user_id
+    `);
+
+    const validImportedFolderIds = new Set(normalizedFolders.map((f) => f.id));
+    for (const f of normalizedFolders) {
+      let parentId: string | null = null;
+      if (f.rawParentId) {
+        const mappedParent = folderIdMap.get(f.rawParentId) || f.rawParentId;
+        if (mappedParent !== f.id) {
+          parentId = mappedParent;
+        }
+      }
+      const freqOrder = frequentOrderMap.get(f.id) || 0;
+      const isFreq = freqOrder > 0 ? 1 : 0;
+      if (isFreq) frequentFoldersCount++;
+
+      upsertFolderStmt.run(
+        f.id,
+        userId,
+        parentId,
+        f.name,
+        f.orderNum,
+        f.isCollapsed,
+        f.color,
+        isFreq,
+        freqOrder,
+        f.createdAt,
+        f.updatedAt,
+        f.updatedAtMs
+      );
+      foldersCount++;
+    }
+
+    // Ensure at least one folder exists if backup contained only notes without folders
+    let fallbackFolderId = normalizedFolders[0]?.id || '';
+    if (!fallbackFolderId && rawNotes.length > 0) {
+      const existingFolder = db
+        .prepare('SELECT id FROM folders WHERE user_id = ? ORDER BY order_num ASC LIMIT 1')
+        .get(userId) as { id?: string } | undefined;
+      if (existingFolder?.id) {
+        fallbackFolderId = String(existingFolder.id);
+      } else {
+        fallbackFolderId = `folder-imported-${crypto.randomBytes(6).toString('hex')}`;
+        upsertFolderStmt.run(
+          fallbackFolderId,
+          userId,
+          null,
+          '导入的笔记',
+          1,
+          0,
+          '#3b82f6',
+          0,
+          0,
+          nowStr,
+          nowStr,
+          nowMs
+        );
+        foldersCount++;
+        validImportedFolderIds.add(fallbackFolderId);
+      }
+    }
+
+    // Import Notes (Metadata + Separated Content + Normalized Tags)
+    const upsertNoteStmt = db.prepare(`
+      INSERT INTO notes
+        (id, user_id, folder_id, title, summary, format, word_count, content_size, is_starred, is_deleted, deleted_at, created_at, updated_at, updated_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        folder_id = excluded.folder_id,
+        title = excluded.title,
+        summary = excluded.summary,
+        format = excluded.format,
+        word_count = excluded.word_count,
+        content_size = excluded.content_size,
+        is_starred = excluded.is_starred,
+        is_deleted = excluded.is_deleted,
+        deleted_at = excluded.deleted_at,
+        updated_at = excluded.updated_at,
+        updated_at_ms = excluded.updated_at_ms
+      WHERE notes.user_id = excluded.user_id
+    `);
+
+    const upsertContentStmt = db.prepare(`
+      INSERT INTO note_contents
+        (note_id, content, plain_text, preview_svg, content_hash, version, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(note_id) DO UPDATE SET
+        content = excluded.content,
+        plain_text = excluded.plain_text,
+        preview_svg = excluded.preview_svg,
+        content_hash = excluded.content_hash,
+        version = note_contents.version + 1,
+        updated_at = excluded.updated_at
+    `);
+
+    for (const n of rawNotes) {
+      if (!n || typeof n !== 'object') continue;
+      const rawId = String(n.id || '').trim() || `note-imp-${crypto.randomBytes(6).toString('hex')}`;
+      let targetNoteId = rawId.slice(0, 64);
+      if (getForeignOwner('notes', targetNoteId)) {
+        targetNoteId = `note-${crypto.randomBytes(8).toString('hex')}`;
+      }
+
+      const rawFolderId = String(n.folderId ?? n.folder_id ?? '').trim();
+      let targetFolderId = rawFolderId ? folderIdMap.get(rawFolderId) || rawFolderId : fallbackFolderId;
+      if (!targetFolderId) {
+        targetFolderId = fallbackFolderId;
+      }
+
+      // Normalize legacy content (string or raw JSON object)
+      let contentStr = '';
+      if (typeof n.content === 'string') {
+        contentStr = n.content;
+      } else if (n.content && typeof n.content === 'object') {
+        try {
+          contentStr = JSON.stringify(n.content, null, 2);
+        } catch {
+          contentStr = '';
+        }
+      }
+
+      const format = inferNoteFormat(n.format, n.type, contentStr);
+      const plainText = extractPlainTextFromContent(contentStr, format);
+      const summary = deriveSummary(plainText) || String(n.summary || '').slice(0, 512);
+      const wordCount = countWords(plainText);
+      const contentSize = Buffer.byteLength(contentStr, 'utf8');
+      const contentHash = sha256Hex(contentStr);
+
+      const title = String(n.title || '无标题笔记').trim().slice(0, 255) || '无标题笔记';
+      const isStarred = parseBooleanFlag(n.isStarred ?? n.is_starred, false) ? 1 : 0;
+      const isDeleted = parseBooleanFlag(n.isDeleted ?? n.is_deleted, false) ? 1 : 0;
+      const deletedAtRaw = n.deletedAt ?? n.deleted_at ?? null;
+      const deletedAt = isDeleted ? String(deletedAtRaw || nowStr).slice(0, 32) : null;
+      const createdAt = String(n.createdAt || n.created_at || nowStr).slice(0, 32);
+      const updatedAt = String(n.updatedAt || n.updated_at || createdAt || nowStr).slice(0, 32);
+      const updatedAtMs = Number(n.updatedAtMs ?? n.updated_at_ms ?? nowMs) || nowMs;
+      const previewSvg =
+        typeof (n.previewSvg ?? n.preview_svg) === 'string'
+          ? String(n.previewSvg ?? n.preview_svg)
+          : null;
+      const version = Math.max(1, Number(n.contentVersion ?? n.content_version ?? n.version ?? 1) || 1);
+
+      upsertNoteStmt.run(
+        targetNoteId,
+        userId,
+        targetFolderId,
+        title,
+        summary,
+        format,
+        wordCount,
+        contentSize,
+        isStarred,
+        isDeleted,
+        deletedAt,
+        createdAt,
+        updatedAt,
+        updatedAtMs
+      );
+
+      upsertContentStmt.run(
+        targetNoteId,
+        contentStr,
+        plainText,
+        previewSvg,
+        contentHash,
+        version,
+        updatedAt
+      );
+
+      const tags = parseLegacyTags(n.tags);
+      replaceNoteTagsInternal(db, userId, targetNoteId, tags, createdAt);
+      notesCount++;
+    }
+
+    // Import Bookmark Categories
+    const bcatIdMap = new Map<string, string>();
+    const normalizedBmCats: Array<{
+      id: string;
+      rawParentId: string | null;
+      name: string;
+      orderNum: number;
+      isCollapsed: number;
+      color: string | null;
+      createdAt: string;
+      updatedAt: string;
+      updatedAtMs: number;
+    }> = [];
+
+    for (let i = 0; i < rawBookmarkCategories.length; i++) {
+      const c = rawBookmarkCategories[i];
+      if (!c || typeof c !== 'object') continue;
+      const rawId = String(c.id || '').trim() || `bcat-imp-${crypto.randomBytes(6).toString('hex')}`;
+      let targetId = rawId.slice(0, 64);
+      if (getForeignOwner('bookmark_categories', targetId)) {
+        targetId = `bcat-${crypto.randomBytes(8).toString('hex')}`;
+      }
+      bcatIdMap.set(rawId, targetId);
+
+      const rawParent = c.parentId ?? c.parent_id ?? null;
+      const rawCollapsed =
+        c.is_collapsed !== undefined
+          ? parseBooleanFlag(c.is_collapsed, false)
+          : c.isOpen !== undefined
+          ? !parseBooleanFlag(c.isOpen, true)
+          : false;
+
+      normalizedBmCats.push({
+        id: targetId,
+        rawParentId: rawParent ? String(rawParent).trim() : null,
+        name: String(c.name || '未命名书签目录').trim().slice(0, 128) || '未命名书签目录',
+        orderNum: Number(c.order ?? c.order_num ?? i + 1) || 0,
+        isCollapsed: rawCollapsed ? 1 : 0,
+        color: c.color ? String(c.color).slice(0, 32) : null,
+        createdAt: String(c.createdAt || c.created_at || nowStr).slice(0, 32),
+        updatedAt: String(c.updatedAt || c.updated_at || nowStr).slice(0, 32),
+        updatedAtMs: Number(c.updatedAtMs ?? c.updated_at_ms ?? nowMs) || nowMs,
+      });
+    }
+
+    const upsertBcatStmt = db.prepare(`
+      INSERT INTO bookmark_categories
+        (id, user_id, parent_id, name, order_num, is_collapsed, color, created_at, updated_at, updated_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        parent_id = excluded.parent_id,
+        name = excluded.name,
+        order_num = excluded.order_num,
+        is_collapsed = excluded.is_collapsed,
+        color = excluded.color,
+        updated_at = excluded.updated_at,
+        updated_at_ms = excluded.updated_at_ms
+      WHERE bookmark_categories.user_id = excluded.user_id
+    `);
+
+    for (const c of normalizedBmCats) {
+      let parentId: string | null = null;
+      if (c.rawParentId) {
+        const mappedParent = bcatIdMap.get(c.rawParentId) || c.rawParentId;
+        if (mappedParent !== c.id) {
+          parentId = mappedParent;
+        }
+      }
+      upsertBcatStmt.run(
+        c.id,
+        userId,
+        parentId,
+        c.name,
+        c.orderNum,
+        c.isCollapsed,
+        c.color,
+        c.createdAt,
+        c.updatedAt,
+        c.updatedAtMs
+      );
+      bookmarkCategoriesCount++;
+    }
+
+    // Import Bookmarks (validating http/https URLs strictly)
+    const upsertBmStmt = db.prepare(`
+      INSERT INTO bookmarks
+        (id, user_id, category_id, title, url, description, is_pinned, order_num, icon_url, created_at, updated_at, updated_at_ms)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        category_id = excluded.category_id,
+        title = excluded.title,
+        url = excluded.url,
+        description = excluded.description,
+        is_pinned = excluded.is_pinned,
+        order_num = excluded.order_num,
+        icon_url = excluded.icon_url,
+        updated_at = excluded.updated_at,
+        updated_at_ms = excluded.updated_at_ms
+      WHERE bookmarks.user_id = excluded.user_id
+    `);
+
+    for (let i = 0; i < rawBookmarks.length; i++) {
+      const b = rawBookmarks[i];
+      if (!b || typeof b !== 'object') continue;
+      const safeUrl = sanitizeSafeHttpUrlForImport(b.url);
+      if (!safeUrl) {
+        skippedBookmarksCount++;
+        continue;
+      }
+
+      const rawId = String(b.id || '').trim() || `bm-imp-${crypto.randomBytes(6).toString('hex')}`;
+      let targetId = rawId.slice(0, 64);
+      if (getForeignOwner('bookmarks', targetId)) {
+        targetId = `bm-${crypto.randomBytes(8).toString('hex')}`;
+      }
+
+      const rawCatId = String(b.categoryId ?? b.category_id ?? '').trim();
+      const targetCatId = rawCatId ? bcatIdMap.get(rawCatId) || rawCatId : '';
+      const safeIcon = b.iconUrl || b.icon_url ? sanitizeSafeHttpUrlForImport(b.iconUrl ?? b.icon_url) : null;
+
+      upsertBmStmt.run(
+        targetId,
+        userId,
+        targetCatId,
+        String(b.title || safeUrl).trim().slice(0, 255),
+        safeUrl,
+        String(b.description || '').slice(0, 2000),
+        parseBooleanFlag(b.isPinned ?? b.is_pinned, false) ? 1 : 0,
+        Number(b.order ?? b.order_num ?? i + 1) || 0,
+        safeIcon,
+        String(b.createdAt || b.created_at || nowStr).slice(0, 32),
+        String(b.updatedAt || b.updated_at || nowStr).slice(0, 32),
+        Number(b.updatedAtMs ?? b.updated_at_ms ?? nowMs) || nowMs
+      );
+      bookmarksCount++;
+    }
+
+    // Optional whitelisted UI settings restore
+    if (root.settings && typeof root.settings === 'object' && !Array.isArray(root.settings)) {
+      const allowedSettings = new Set(['sidebar_collapsed', 'bookmark_sort_mode']);
+      for (const [k, v] of Object.entries(root.settings)) {
+        if (allowedSettings.has(k) && v !== undefined && v !== null) {
+          db.prepare(
+            'INSERT OR REPLACE INTO user_settings (user_id, setting_key, setting_value, updated_at) VALUES (?, ?, ?, ?)'
+          ).run(userId, k, String(v), nowStr);
+        }
+      }
+    }
+  });
+
+  return {
+    mode,
+    sourceVersion,
+    foldersCount,
+    notesCount,
+    frequentFoldersCount,
+    bookmarkCategoriesCount,
+    bookmarksCount,
+    skippedBookmarksCount,
+  };
+}
+
+// ==========================================
+// Authentication & Server-Side Sessions
+// ==========================================
+export interface AuthUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  createdAt: string;
+}
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPasswordHash(password: string, storedHash: string): boolean {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  if (!salt || !keyHex || keyHex.length !== 128) return false;
+  try {
+    const derived = crypto.scryptSync(password, salt, 64);
+    const storedBuf = Buffer.from(keyHex, 'hex');
+    if (derived.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(derived, storedBuf);
+  } catch {
+    return false;
+  }
+}
+
+function rowToAuthUser(row: any): AuthUser {
+  return {
+    id: String(row.id),
+    username: String(row.username),
+    displayName: String(row.display_name || row.username),
+    role: row.role === 'admin' ? 'admin' : 'user',
+    createdAt: String(row.created_at || ''),
+  };
+}
+
+export function normalizeUsername(raw: string): string {
+  return String(raw || '').trim().toLowerCase();
+}
+
+export function hasAnyUsers(): boolean {
+  const db = getDb();
+  const row = db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number };
+  return Number(row?.cnt || 0) > 0;
+}
+
+export function findUserRecordByUsername(username: string): {
+  user: AuthUser;
+  passwordHash: string;
+} | null {
+  const clean = normalizeUsername(username);
+  if (!clean) return null;
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, username, display_name, password_hash, role, created_at FROM users WHERE username = ? LIMIT 1')
+    .get(clean) as any;
+  if (!row) return null;
+  return {
+    user: rowToAuthUser(row),
+    passwordHash: String(row.password_hash || ''),
+  };
+}
+
+export function findUserById(userId: string): AuthUser | null {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, username, display_name, role, created_at FROM users WHERE id = ? LIMIT 1')
+    .get(userId) as any;
+  return row ? rowToAuthUser(row) : null;
+}
+
+export function ensureEnvAdminUser(rawUsername: string): AuthUser {
+  const username = normalizeUsername(rawUsername) || 'admin';
+  const db = getDb();
+  const nowStr = formatServerDateTime();
+
+  return runInTransaction(db, () => {
+    const existingDefault = db
+      .prepare('SELECT id, username, display_name, role, created_at FROM users WHERE id = ? LIMIT 1')
+      .get('default_user') as any;
+
+    if (existingDefault) {
+      if (existingDefault.username !== username) {
+        const conflict = db
+          .prepare('SELECT id FROM users WHERE username = ? AND id != ? LIMIT 1')
+          .get(username, 'default_user') as any;
+        if (!conflict) {
+          db.prepare('UPDATE users SET username = ?, updated_at = ? WHERE id = ?').run(
+            username,
+            nowStr,
+            'default_user'
+          );
+          existingDefault.username = username;
+        }
+      }
+      return rowToAuthUser(existingDefault);
+    }
+
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'admin', ?, ?)`
+    ).run('default_user', username, username, 'ENV_MANAGED', nowStr, nowStr);
+
+    return {
+      id: 'default_user',
+      username,
+      displayName: username,
+      role: 'admin',
+      createdAt: nowStr,
+    };
+  });
+}
+
+export function setupInitialAdminUser(
+  rawUsername: string,
+  password: string,
+  rawDisplayName?: string
+): AuthUser {
+  const username = normalizeUsername(rawUsername);
+  const displayName = String(rawDisplayName || rawUsername || '').trim().slice(0, 40) || username;
+  const db = getDb();
+  const nowStr = formatServerDateTime();
+  const passwordHash = hashPassword(password);
+
+  return runInTransaction(db, () => {
+    const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM users').get() as { cnt: number };
+    if (Number(countRow?.cnt || 0) > 0) {
+      throw new Error('ALREADY_INITIALIZED');
+    }
+
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
+       VALUES ('default_user', ?, ?, ?, 'admin', ?, ?)`
+    ).run(username, displayName, passwordHash, nowStr, nowStr);
+
+    return {
+      id: 'default_user',
+      username,
+      displayName,
+      role: 'admin',
+      createdAt: nowStr,
+    };
+  });
+}
+
+export function registerUserAccount(
+  rawUsername: string,
+  password: string,
+  rawDisplayName?: string
+): AuthUser {
+  const username = normalizeUsername(rawUsername);
+  const displayName = String(rawDisplayName || rawUsername || '').trim().slice(0, 40) || username;
+  const db = getDb();
+  const nowStr = formatServerDateTime();
+  const passwordHash = hashPassword(password);
+  const userId = `user-${crypto.randomBytes(8).toString('hex')}`;
+
+  return runInTransaction(db, () => {
+    const exists = db
+      .prepare('SELECT id FROM users WHERE username = ? LIMIT 1')
+      .get(username) as any;
+    if (exists) {
+      throw new Error('USERNAME_EXISTS');
+    }
+
+    db.prepare(
+      `INSERT INTO users (id, username, display_name, password_hash, role, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 'user', ?, ?)`
+    ).run(userId, username, displayName, passwordHash, nowStr, nowStr);
+
+    return {
+      id: userId,
+      username,
+      displayName,
+      role: 'user',
+      createdAt: nowStr,
+    };
+  });
+}
+
+export function createUserSession(userId: string): { token: string; expiresAtMs: number } {
+  const db = getDb();
+  const rawToken = crypto.randomBytes(32).toString('hex');
+  const tokenHash = sha256Hex(rawToken);
+  const nowMs = Date.now();
+  const expiresAtMs = nowMs + SESSION_TTL_MS;
+  const nowStr = formatServerDateTime();
+
+  runInTransaction(db, () => {
+    db.prepare('DELETE FROM user_sessions WHERE expires_at_ms <= ?').run(nowMs);
+    db.prepare(
+      'INSERT INTO user_sessions (token_hash, user_id, expires_at_ms, created_at) VALUES (?, ?, ?, ?)'
+    ).run(tokenHash, userId, expiresAtMs, nowStr);
+  });
+
+  return { token: rawToken, expiresAtMs };
+}
+
+export function getSessionUserByToken(rawToken: string): AuthUser | null {
+  const cleaned = String(rawToken || '').trim();
+  if (!cleaned || cleaned.length < 32) return null;
+  const db = getDb();
+  const tokenHash = sha256Hex(cleaned);
+  const row = db
+    .prepare(
+      `SELECT u.id, u.username, u.display_name, u.role, u.created_at, s.expires_at_ms
+       FROM user_sessions s
+       INNER JOIN users u ON u.id = s.user_id
+       WHERE s.token_hash = ?
+       LIMIT 1`
+    )
+    .get(tokenHash) as any;
+
+  if (!row) return null;
+  if (Number(row.expires_at_ms || 0) <= Date.now()) {
+    db.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(tokenHash);
+    return null;
+  }
+  return rowToAuthUser(row);
+}
+
+export function deleteUserSessionByToken(rawToken: string): void {
+  const cleaned = String(rawToken || '').trim();
+  if (!cleaned) return;
+  const db = getDb();
+  const tokenHash = sha256Hex(cleaned);
+  db.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(tokenHash);
+}
+
